@@ -1,17 +1,32 @@
 {
-  "name": "backend",
+  "name": "anime-store-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Backend API for the Anime Merchandise Store (Auth, Cart, Orders, Payments, Search)",
+  "main": "server.js",
+  "type": "commonjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node src/data/seed.js"
   },
-  "keywords": [],
+  "keywords": [
+    "ecommerce",
+    "anime",
+    "express",
+    "stripe",
+    "paypal"
+  ],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "cors": "^2.8.6",
-    "express": "^5.2.1"
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "stripe": "^16.8.0",
+    "uuid": "^14.0.1"
   }
 }

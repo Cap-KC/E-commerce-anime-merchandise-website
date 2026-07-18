@@ -1,16 +1,17 @@
-const express = require('express');
-const cors = require('cors');
-const app = express();
-const PORT = 5000;
+// ============================================================================
+// server.js  (project entry point - this is what "npm start" runs)
+//
+// Keeping this file tiny on purpose: it just loads the fully-configured
+// Express app from src/app.js and starts it listening. All the actual
+// setup logic lives in src/app.js so it stays easy to find.
+// ============================================================================
 
-app.use(cors());
-app.use(express.json());
-
-// A simple test route
-app.get('/api/test', (req, res) => {
-    res.json({ message: "Hello from the anime store backend!" });
-});
+const app = require('./src/app');
+const { PORT } = require('./src/config/env');
 
 app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+  console.log('====================================================');
+  console.log(`🚀 Anime Store API running at http://localhost:${PORT}`);
+  console.log(`   Health check: http://localhost:${PORT}/api/health`);
+  console.log('====================================================');
 });
