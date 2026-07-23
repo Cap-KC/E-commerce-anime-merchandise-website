@@ -12,6 +12,7 @@ import { Toaster } from "sonner";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
 import { RequireAuth } from "./components/RequireAuth";
+import { RequireAdmin } from "./components/RequireAdmin";
 
 import { HomePage } from "./pages/HomePage";
 import { ProductDetailPage } from "./pages/ProductDetailPage";
@@ -22,6 +23,8 @@ import { CartPage } from "./pages/CartPage";
 import { CheckoutPage } from "./pages/CheckoutPage";
 import { OrderConfirmationPage } from "./pages/OrderConfirmationPage";
 import { OrdersPage } from "./pages/OrdersPage";
+import { AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
+import { AdminProductFormPage } from "./pages/admin/AdminProductFormPage";
 
 import { AuthProvider } from "../context/AuthContext";
 import { CartProvider } from "../context/CartContext";
@@ -59,6 +62,11 @@ export const router = createBrowserRouter([
       { path: "checkout", element: <RequireAuth><CheckoutPage /></RequireAuth> },
       { path: "order-confirmation", element: <RequireAuth><OrderConfirmationPage /></RequireAuth> },
       { path: "orders", element: <RequireAuth><OrdersPage /></RequireAuth> },
+
+      // Admin-only catalog management - RequireAdmin redirects non-admins away.
+      { path: "admin", element: <RequireAdmin><AdminDashboardPage /></RequireAdmin> },
+      { path: "admin/products/new", element: <RequireAdmin><AdminProductFormPage /></RequireAdmin> },
+      { path: "admin/products/:id/edit", element: <RequireAdmin><AdminProductFormPage /></RequireAdmin> },
     ],
   },
 ]);

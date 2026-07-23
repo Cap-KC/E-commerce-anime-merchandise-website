@@ -99,9 +99,75 @@ function validateShippingAddress(req, res, next) {
   next();
 }
 
+/**
+ * POST /api/products and PUT /api/products/:id (admin only)
+ * Validates the "add/edit product" admin form. Numeric/array fields don't
+ * fit the regex-based `runChecks` helper above, so they're checked
+ * individually here instead.
+ */
+function validateProduct(req, res, next) {
+  const { name, series, category, price, originalPrice, stock, description, images, tags, scaleOptions, specs } =
+    req.body;
+  const errors = {};
+
+  if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 255) {
+    errors.name = 'Product name must be 2-255 characters.';
+  }
+  if (typeof series !== 'string' || series.trim().length < 2 || series.trim().length > 150) {
+    errors.series = 'Anime/series name must be 2-150 characters.';
+  }
+  if (typeof category !== 'string' || category.trim().length < 2 || category.trim().length > 100) {
+    errors.category = 'Category must be 2-100 characters.';
+  }
+  if (price === undefined || price === null || price === '' || isNaN(Number(price)) || Number(price) < 0) {
+    errors.price = 'Price must be a positive number.';
+  }
+  if (
+    originalPrice !== undefined &&
+    originalPrice !== null &&
+    originalPrice !== '' &&
+    (isNaN(Number(originalPrice)) || Number(originalPrice) < 0)
+  ) {
+    errors.originalPrice = 'Original price must be a positive number.';
+  }
+  if (
+    stock === undefined ||
+    stock === null ||
+    stock === '' ||
+    isNaN(Number(stock)) ||
+    !Number.isInteger(Number(stock)) ||
+    Number(stock) < 0
+  ) {
+    errors.stock = 'Stock must be a whole number of 0 or more.';
+  }
+  if (typeof description !== 'string' || description.trim().length < 10 || description.trim().length > 5000) {
+    errors.description = 'Description must be 10-5000 characters.';
+  }
+  if (images !== undefined && !Array.isArray(images)) {
+    errors.images = 'Images must be a list of image URLs.';
+  } else if (Array.isArray(images) && images.some((url) => typeof url !== 'string' || !/^https?:\/\/\S+$/.test(url))) {
+    errors.images = 'Each image must be a valid http(s) URL.';
+  }
+  if (tags !== undefined && !Array.isArray(tags)) {
+    errors.tags = 'Tags must be a list.';
+  }
+  if (scaleOptions !== undefined && !Array.isArray(scaleOptions)) {
+    errors.scaleOptions = 'Size/scale options must be a list.';
+  }
+  if (specs !== undefined && (typeof specs !== 'object' || Array.isArray(specs) || specs === null)) {
+    errors.specs = 'Specs must be a set of key/value pairs.';
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return next(new ApiError(400, 'Please fix the highlighted fields.', errors));
+  }
+  next();
+}
+
 module.exports = {
   validateRegister,
   validateLogin,
   validatePasswordChange,
   validateShippingAddress,
+  validateProduct,
 };
