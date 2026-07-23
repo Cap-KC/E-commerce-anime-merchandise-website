@@ -1,0 +1,250 @@
+// ============================================================================
+// prisma/schema.prisma
+//
+// Complete relational schema for the anime merchandise store, running on
+// MySQL. This replaces the JSON-file "fake database" (src/data/jsonFileDatabase.js)
+// entirely - see src/data/README.md for the swap this schema completes.
+//
+// Design notes:
+//  - Every primary key is a String UUID so ids generated here match the
+//    uuid-based ids the app already uses everywhere (JWTs, URLs, etc.).
+//  - Product "images", "tags", and "scaleOptions" are normalized into their
+//    own tables instead of JSON columns, so they can be indexed/queried
+//    properly (e.g. "find all products tagged X").
+//  - Order.shippingAddress and Product.specs stay as JSON columns on
+//    purpose: they are point-in-time snapshots / free-form key-value data
+//    that isn't queried directly, so normalizing them would add complexity
+//    without benefit.
+//  - OrderItem is a frozen SNAPSHOT of the product at purchase time (name,
+//    price, image) - it must NOT change even if the underlying Product is
+//    later edited, discontinued, or deleted (hence productId is optional
+//    and set to NULL on delete rather than cascading).
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------
+// USERS & ADDRESSES
+// ----------------------------------------------------------------------------
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+model User {
+  id           String   @id @default(uuid())
+  firstName    String   @db.VarChar(50)
+  lastName     String   @db.VarChar(50)
+  email        String   @unique @db.VarChar(191)
+  passwordHash String   @db.VarChar(255)
+  phone        String?  @db.VarChar(30)
+  role         Role     @default(CUSTOMER)
+
+  addresses    Address[]
+  cart         Cart?
+  orders       Order[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Address {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  fullName   String   @db.VarChar(100)
+  line1      String   @db.VarChar(255)
+  line2      String?  @db.VarChar(255)
+  city       String   @db.VarChar(100)
+  state      String?  @db.VarChar(100)
+  postalCode String   @db.VarChar(20)
+  country    String   @db.VarChar(100)
+  phone      String   @db.VarChar(30)
+  isDefault  Boolean  @default(false)
+
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+// ----------------------------------------------------------------------------
+// PRODUCT CATALOG
+// ----------------------------------------------------------------------------
+
+model Product {
+  id            String    @id @default(uuid())
+  name          String    @db.VarChar(255)
+  series        String    @db.VarChar(150)
+  category      String    @db.VarChar(100)
+  price         Decimal   @db.Decimal(10, 2)
+  originalPrice Decimal?  @db.Decimal(10, 2)
+  rating        Decimal   @default(0) @db.Decimal(3, 2)
+  reviewCount   Int       @default(0)
+  tag           String?   @db.VarChar(50) // e.g. "New", "Bestseller", "Pre-Order", "Exclusive"
+  stock         Int       @default(0)
+  description   String    @db.Text
+  specs         Json?     // free-form key/value spec sheet (height, material, manufacturer, ...)
+
+  images        ProductImage[]
+  tags          ProductTag[]
+  scaleOptions  ProductScaleOption[]
+  cartItems     CartItem[]
+  orderItems    OrderItem[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([category])
+  @@index([series])
+  @@index([name])
+  @@map("products")
+}
+
+model ProductImage {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String  @db.VarChar(500)
+  position  Int     @default(0)
+
+  @@index([productId])
+  @@map("product_images")
+}
+
+model ProductTag {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag       String  @db.VarChar(100)
+
+  @@unique([productId, tag])
+  @@index([tag])
+  @@map("product_tags")
+}
+
+model ProductScaleOption {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  label     String  @db.VarChar(50) // e.g. "1/7", "M", "Nendoroid", "One Size"
+  position  Int     @default(0)
+
+  @@unique([productId, label])
+  @@map("product_scale_options")
+}
+
+// ----------------------------------------------------------------------------
+// CART
+// ----------------------------------------------------------------------------
+
+model Cart {
+  id        String     @id @default(uuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  cartId    String
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int      @default(1)
+  scale     String?  @db.VarChar(50)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, productId, scale])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+// ----------------------------------------------------------------------------
+// ORDERS
+// ----------------------------------------------------------------------------
+
+enum PaymentMethod {
+  STRIPE
+  PAYPAL
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum OrderStatus {
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id               String        @id @default(uuid())
+  userId           String
+  user             User          @relation(fields: [userId], references: [id])
+  items            OrderItem[]
+
+  shippingAddress  Json          // snapshot of the ShippingAddress used for this order
+  subtotal         Decimal       @db.Decimal(10, 2)
+  shipping         Decimal       @db.Decimal(10, 2)
+  tax              Decimal       @db.Decimal(10, 2)
+  total            Decimal       @db.Decimal(10, 2)
+
+  paymentMethod    PaymentMethod
+  paymentStatus    PaymentStatus @default(PENDING)
+  orderStatus      OrderStatus   @default(PROCESSING)
+  paymentIntentId  String?       @db.VarChar(255) // Stripe PaymentIntent id or PayPal order id
+
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([paymentStatus])
+  @@index([orderStatus])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String   @id @default(uuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // productId is nullable + SetNull on delete: this row is a frozen
+  // snapshot of what the customer bought, so it must survive the
+  // original product being edited or removed from the catalog.
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  name      String   @db.VarChar(255)
+  image     String?  @db.VarChar(500)
+  price     Decimal  @db.Decimal(10, 2)
+  quantity  Int
+  scale     String?  @db.VarChar(50)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
