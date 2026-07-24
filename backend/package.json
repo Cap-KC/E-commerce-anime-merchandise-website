@@ -7,24 +7,44 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+<<<<<<< HEAD
     "seed": "node src/data/seed.js"
+=======
+    "seed": "node src/data/seed.js",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio"
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   },
   "keywords": [
     "ecommerce",
     "anime",
     "express",
     "stripe",
+<<<<<<< HEAD
     "paypal"
+=======
+    "paypal",
+    "mysql",
+    "prisma"
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   ],
   "author": "",
   "license": "ISC",
   "dependencies": {
+<<<<<<< HEAD
     "@prisma/client": "^6.19.0",
+=======
+    "@prisma/client": "^6.19.3",
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+<<<<<<< HEAD
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "prisma": "^6.19.0",
@@ -33,5 +53,12 @@
   },
   "overrides": {
     "find-my-way": "^9.6.1"
+=======
+    "install": "^0.13.0",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "prisma": "^6.19.3",
+    "stripe": "^16.8.0"
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   }
 }

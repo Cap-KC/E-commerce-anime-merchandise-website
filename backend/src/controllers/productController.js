@@ -1,5 +1,11 @@
 // ============================================================================
 // src/controllers/productController.js
+<<<<<<< HEAD
+=======
+//
+// Read-only endpoints for browsing the product catalog, plus the search
+// endpoint that powers the search bar in the Navbar on the frontend.
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 // ============================================================================
 
 const asyncHandler = require('../utils/asyncHandler');
@@ -15,10 +21,14 @@ const { REGEX, isValid } = require('../utils/regexPatterns');
 const getProducts = asyncHandler(async (req, res) => {
   const { category, sort } = req.query;
 
+<<<<<<< HEAD
   // Added await here
   let products = category
     ? await productRepository.findByCategory(category)
     : await productRepository.findAll();
+=======
+  let products = category ? await productRepository.findByCategory(category) : await productRepository.findAll();
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   products = sortProducts(products, sort);
 
@@ -27,6 +37,12 @@ const getProducts = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/products/search?q=denji
+<<<<<<< HEAD
+=======
+ * This is the endpoint the Navbar search bar calls. We validate the query
+ * text against SAFE_SEARCH_TEXT first (rejects anything containing weird
+ * control characters), then delegate the actual matching to the repository.
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
  */
 const searchProducts = asyncHandler(async (req, res) => {
   const query = (req.query.q || '').trim();
@@ -40,18 +56,28 @@ const searchProducts = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Search text contains characters that are not allowed.');
   }
 
+<<<<<<< HEAD
   // Added await here
+=======
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   const results = await productRepository.search(query);
   res.json({ success: true, data: { products: results, count: results.length, query } });
 });
 
 /**
  * GET /api/products/categories
+<<<<<<< HEAD
  */
 const getCategories = asyncHandler(async (req, res) => {
   // Added await here
   const products = await productRepository.findAll();
   const categories = [...new Set(products.map((p) => p.category))];
+=======
+ * Returns the distinct list of categories, used to build filter menus.
+ */
+const getCategories = asyncHandler(async (req, res) => {
+  const categories = await productRepository.findCategories();
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   res.json({ success: true, data: { categories } });
 });
 
@@ -59,7 +85,10 @@ const getCategories = asyncHandler(async (req, res) => {
  * GET /api/products/:id
  */
 const getProductById = asyncHandler(async (req, res) => {
+<<<<<<< HEAD
   // Added await here
+=======
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   const product = await productRepository.findById(req.params.id);
   if (!product) {
     throw new ApiError(404, 'Product not found.');
@@ -69,6 +98,7 @@ const getProductById = asyncHandler(async (req, res) => {
 
 /** Small helper to apply the "?sort=" query param. */
 function sortProducts(products, sort) {
+<<<<<<< HEAD
   const sorted = Array.isArray(products) ? [...products] : [];
   switch (sort) {
     case 'price_asc':
@@ -77,6 +107,16 @@ function sortProducts(products, sort) {
       return sorted.sort((a, b) => Number(b.price) - Number(a.price));
     case 'rating':
       return sorted.sort((a, b) => Number(b.rating) - Number(a.rating));
+=======
+  const sorted = [...products];
+  switch (sort) {
+    case 'price_asc':
+      return sorted.sort((a, b) => a.price - b.price);
+    case 'price_desc':
+      return sorted.sort((a, b) => b.price - a.price);
+    case 'rating':
+      return sorted.sort((a, b) => b.rating - a.rating);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
     case 'newest':
       return sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     default:
@@ -84,6 +124,7 @@ function sortProducts(products, sort) {
   }
 }
 
+<<<<<<< HEAD
 // ----------------------------------------------------------------------------
 // ADMIN-ONLY endpoints below
 // ----------------------------------------------------------------------------
@@ -169,3 +210,6 @@ module.exports = {
   updateProduct,
   deleteProduct,
 };
+=======
+module.exports = { getProducts, searchProducts, getCategories, getProductById };
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50

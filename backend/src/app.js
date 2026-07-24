@@ -6,8 +6,16 @@
 // "/api/..." path. server.js (in the project root) is what actually starts
 // this app listening on a port.
 // ============================================================================
+<<<<<<< HEAD
 
 const express = require('express');
+=======
+// MUST be line 1 before any other imports!
+require("dotenv").config(); 
+
+const express = require("express");
+// ... rest of your code
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const morgan = require('morgan');

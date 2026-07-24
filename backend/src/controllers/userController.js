@@ -39,7 +39,11 @@ const updateProfile = asyncHandler(async (req, res) => {
   if (lastName) updates.lastName = lastName;
   if (phone) updates.phone = phone;
 
+<<<<<<< HEAD
   const updatedUser = userRepository.updateProfile(req.user.id, updates);
+=======
+  const updatedUser = await userRepository.updateProfile(req.user.id, updates);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   res.json({ success: true, message: 'Profile updated.', data: { user: updatedUser } });
 });
 
@@ -49,11 +53,15 @@ const updateProfile = asyncHandler(async (req, res) => {
  * (Full field validation happens in validateShippingAddress middleware.)
  */
 const addAddress = asyncHandler(async (req, res) => {
+<<<<<<< HEAD
   const currentUser = userRepository.findByIdWithPassword(req.user.id);
   const newAddress = { id: Date.now().toString(), ...req.body.shippingAddress };
   const addresses = [...(currentUser.addresses || []), newAddress];
 
   const updatedUser = userRepository.updateProfile(req.user.id, { addresses });
+=======
+  const updatedUser = await userRepository.addAddress(req.user.id, req.body.shippingAddress);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   res.status(201).json({ success: true, message: 'Address saved.', data: { user: updatedUser } });
 });
 
@@ -66,14 +74,22 @@ const addAddress = asyncHandler(async (req, res) => {
 const changePassword = asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body;
 
+<<<<<<< HEAD
   const userWithHash = userRepository.findByIdWithPassword(req.user.id);
+=======
+  const userWithHash = await userRepository.findByIdWithPassword(req.user.id);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   const currentPasswordMatches = await bcrypt.compare(currentPassword || '', userWithHash.passwordHash);
   if (!currentPasswordMatches) {
     throw new ApiError(401, 'Your current password is incorrect.');
   }
 
   const newPasswordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+<<<<<<< HEAD
   userRepository.updatePasswordHash(req.user.id, newPasswordHash);
+=======
+  await userRepository.updatePasswordHash(req.user.id, newPasswordHash);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   res.json({ success: true, message: 'Password updated successfully.' });
 });

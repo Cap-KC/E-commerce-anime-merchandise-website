@@ -34,7 +34,11 @@ const orderRepository = require('../repositories/orderRepository');
 const createStripePaymentIntent = asyncHandler(async (req, res) => {
   const { orderId } = req.body;
 
+<<<<<<< HEAD
   const order = orderRepository.findById(orderId);
+=======
+  const order = await orderRepository.findById(orderId);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
   if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
@@ -61,7 +65,11 @@ const createStripePaymentIntent = asyncHandler(async (req, res) => {
   });
 
   // Remember the PaymentIntent id on the order so we can cross-check it later.
+<<<<<<< HEAD
   orderRepository.update(order.id, { paymentIntentId: paymentIntent.id });
+=======
+  await orderRepository.update(order.id, { paymentIntentId: paymentIntent.id });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   res.json({
     success: true,
@@ -100,7 +108,11 @@ const stripeWebhook = asyncHandler(async (req, res) => {
     const paymentIntent = event.data.object;
     const orderId = paymentIntent.metadata?.orderId;
     if (orderId) {
+<<<<<<< HEAD
       orderRepository.update(orderId, { paymentStatus: 'paid' });
+=======
+      await orderRepository.update(orderId, { paymentStatus: 'paid' });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
     }
   }
 
@@ -108,7 +120,11 @@ const stripeWebhook = asyncHandler(async (req, res) => {
     const paymentIntent = event.data.object;
     const orderId = paymentIntent.metadata?.orderId;
     if (orderId) {
+<<<<<<< HEAD
       orderRepository.update(orderId, { paymentStatus: 'failed' });
+=======
+      await orderRepository.update(orderId, { paymentStatus: 'failed' });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
     }
   }
 
@@ -123,7 +139,11 @@ const stripeWebhook = asyncHandler(async (req, res) => {
  * are usually near-instant, but this keeps the UI responsive either way).
  */
 const getPaymentStatus = asyncHandler(async (req, res) => {
+<<<<<<< HEAD
   const order = orderRepository.findById(req.params.orderId);
+=======
+  const order = await orderRepository.findById(req.params.orderId);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
 
@@ -139,14 +159,22 @@ const getPaymentStatus = asyncHandler(async (req, res) => {
 const createPaypalOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.body;
 
+<<<<<<< HEAD
   const order = orderRepository.findById(orderId);
+=======
+  const order = await orderRepository.findById(orderId);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
   if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
 
   const paypalOrder = await paypalClient.createOrder(order.total, order.id);
 
+<<<<<<< HEAD
   orderRepository.update(order.id, { paymentIntentId: paypalOrder.id });
+=======
+  await orderRepository.update(order.id, { paymentIntentId: paypalOrder.id });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   res.json({ success: true, data: { paypalOrderId: paypalOrder.id } });
 });
@@ -160,20 +188,32 @@ const createPaypalOrder = asyncHandler(async (req, res) => {
 const capturePaypalOrder = asyncHandler(async (req, res) => {
   const { orderId, paypalOrderId } = req.body;
 
+<<<<<<< HEAD
   const order = orderRepository.findById(orderId);
+=======
+  const order = await orderRepository.findById(orderId);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
 
   const captureResult = await paypalClient.captureOrder(paypalOrderId);
 
   const succeeded = captureResult.status === 'COMPLETED';
+<<<<<<< HEAD
   orderRepository.update(order.id, { paymentStatus: succeeded ? 'paid' : 'failed' });
+=======
+  await orderRepository.update(order.id, { paymentStatus: succeeded ? 'paid' : 'failed' });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   if (!succeeded) {
     throw new ApiError(402, 'PayPal payment was not completed.');
   }
 
+<<<<<<< HEAD
   res.json({ success: true, message: 'Payment captured successfully.', data: { order: orderRepository.findById(order.id) } });
+=======
+  res.json({ success: true, message: 'Payment captured successfully.', data: { order: await orderRepository.findById(order.id) } });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 });
 
 module.exports = {
