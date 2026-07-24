@@ -1,13 +1,8 @@
 // ============================================================================
 // src/app/pages/HomePage.tsx
-//
-// The hero banner and "Join Our Community" section stay as static
-// marketing content (that's normal for a homepage), but the "Featured
-// Products" grid now comes straight from the backend catalog instead of a
-// hardcoded array, and "Add to Cart" actually calls our cart API.
 // ============================================================================
 
-import { Star, Plus, Clock } from "lucide-react";
+import { Star, Plus, Clock, ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -16,9 +11,21 @@ import type { Product } from "../../lib/types";
 import { useCart } from "../../context/CartContext";
 import { useAuth } from "../../context/AuthContext";
 
-// Decorative "browse by series" tiles. Clicking one runs a real backend
-// search for that series name, so it's not just for show.
-const animeCategories = [
+// 1. Import Swiper React components and modules
+import { Swiper, SwiperSlide } from "swiper/react";
+import { Navigation, Autoplay } from "swiper/modules";
+
+// 2. Import Swiper styles
+import "swiper/css";
+import "swiper/css/navigation";
+
+interface AnimeCategory {
+  id: number | string;
+  name: string;
+  image: string;
+}
+
+const defaultAnimeCategories: AnimeCategory[] = [
   { id: 1, name: "Chainsaw Man", image: "https://images.unsplash.com/photo-1578632292335-df3abbb0d586?w=400&h=400&fit=crop" },
   { id: 2, name: "Jujutsu Kaisen", image: "https://images.unsplash.com/photo-1613376023733-0a73315d9b06?w=400&h=400&fit=crop" },
   { id: 3, name: "Demon Slayer", image: "https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400&h=400&fit=crop" },
@@ -39,19 +46,38 @@ export function HomePage() {
   const { user } = useAuth();
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [animeCategories, setAnimeCategories] = useState<AnimeCategory[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Fetch the catalog from the backend once when the homepage first loads.
   useEffect(() => {
+    // Fetch top-rated featured products
     api
-      .get<{ products: Product[] }>("/products")
-      .then((data) => setProducts(data.products.slice(0, 8))) // just show a handful as "featured"
+      .get<{ products: Product[] }>("/products?sort=rating")
+      .then((data: any) => {
+        const productList = data?.products || data?.data?.products || [];
+        setProducts(productList.slice(0, 8));
+      })
       .catch(() => toast.error("Could not load products. Is the backend running?"))
       .finally(() => setIsLoading(false));
+
+    // Fetch trending anime categories from backend
+    api
+      .get<{ animeCategories?: AnimeCategory[] } | AnimeCategory[]>("/products/trending-anime")
+      .then((res: any) => {
+        const list = res?.animeCategories || res?.data?.animeCategories || res || [];
+        if (Array.isArray(list) && list.length > 0) {
+          setAnimeCategories(list);
+        } else {
+          setAnimeCategories(defaultAnimeCategories);
+        }
+      })
+      .catch(() => {
+        setAnimeCategories(defaultAnimeCategories);
+      });
   }, []);
 
   async function handleAddToCart(event: React.MouseEvent, productId: string) {
-    event.preventDefault(); // stop the click from also navigating into the product page
+    event.preventDefault();
     event.stopPropagation();
 
     if (!user) {
@@ -65,6 +91,8 @@ export function HomePage() {
       toast.error("Could not add to cart. Please try again.");
     }
   }
+
+  const displayedAnime = animeCategories.length > 0 ? animeCategories : defaultAnimeCategories;
 
   return (
     <div className="bg-[#0B0C10] min-h-screen">
@@ -86,7 +114,7 @@ export function HomePage() {
             <p className="text-xl text-[#C5C6C7] mb-8">Authentic Figures & Apparel from Your Favorite Series</p>
             <div className="flex items-center gap-4 mb-6">
               <Link
-                to="/search?category=Figures"
+                to="/products"
                 className="bg-[#FF6B35] hover:bg-[#FF8555] text-white px-8 py-4 rounded-lg font-bold text-lg transition-all shadow-[0_0_20px_rgba(255,107,53,0.3)] hover:shadow-[0_0_30px_rgba(255,107,53,0.5)]"
               >
                 Shop Exclusive Pre-Orders
@@ -103,33 +131,71 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Trending Anime Hub */}
+      {/* Trending Anime Hub - CAROUSEL VERSION */}
       <section className="max-w-[1400px] mx-auto px-6 py-16">
-        <h2 className="text-4xl font-bold text-white mb-8">Trending Anime</h2>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-          {animeCategories.map((anime) => (
-            <Link
-              key={anime.id}
-              to={`/search?q=${encodeURIComponent(anime.name)}`}
-              className="group relative aspect-square rounded-xl overflow-hidden border border-white/10 hover:border-[#FF6B35] transition-all hover:scale-105"
+        <div className="flex items-center justify-between mb-8">
+          <h2 className="text-4xl font-bold text-white">Trending Anime</h2>
+          {/* Custom Navigation Buttons */}
+          <div className="flex items-center gap-2">
+            <button
+              id="trending-prev"
+              className="p-2 rounded-lg bg-[#1F2833] border border-white/10 hover:border-[#FF6B35] text-white transition-colors"
+              aria-label="Previous slide"
             >
-              <img src={anime.image} alt={anime.name} className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
-              <div className="absolute inset-0 flex items-end justify-center p-4">
-                <h3 className="font-bold text-white text-center group-hover:text-[#FF6B35] transition-colors">
-                  {anime.name}
-                </h3>
-              </div>
-            </Link>
-          ))}
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+            <button
+              id="trending-next"
+              className="p-2 rounded-lg bg-[#1F2833] border border-white/10 hover:border-[#FF6B35] text-white transition-colors"
+              aria-label="Next slide"
+            >
+              <ChevronRight className="w-6 h-6" />
+            </button>
+          </div>
         </div>
+
+        <Swiper
+          modules={[Navigation, Autoplay]}
+          navigation={{
+            prevEl: "#trending-prev",
+            nextEl: "#trending-next",
+          }}
+          autoplay={{
+            delay: 3500,
+            disableOnInteraction: false,
+          }}
+          spaceBetween={16}
+          slidesPerView={2}
+          breakpoints={{
+            640: { slidesPerView: 3 },
+            1024: { slidesPerView: 6 },
+          }}
+          className="w-full"
+        >
+          {displayedAnime.map((anime) => (
+            <SwiperSlide key={anime.id}>
+              <Link
+                to={`/search?q=${encodeURIComponent(anime.name)}`}
+                className="group relative aspect-square rounded-xl overflow-hidden border border-white/10 hover:border-[#FF6B35] transition-all hover:scale-105 block"
+              >
+                <img src={anime.image} alt={anime.name} className="w-full h-full object-cover" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
+                <div className="absolute inset-0 flex items-end justify-center p-4">
+                  <h3 className="font-bold text-white text-center group-hover:text-[#FF6B35] transition-colors line-clamp-2">
+                    {anime.name}
+                  </h3>
+                </div>
+              </Link>
+            </SwiperSlide>
+          ))}
+        </Swiper>
       </section>
 
-      {/* Featured Products - fetched live from the backend */}
+      {/* Featured Products */}
       <section className="max-w-[1400px] mx-auto px-6 py-16">
         <div className="flex items-center justify-between mb-8">
           <h2 className="text-4xl font-bold text-white">Featured Products</h2>
-          <Link to="/search?category=Figures" className="text-[#FF6B35] hover:text-[#FF8555] transition-colors">
+          <Link to="/products" className="text-[#FF6B35] hover:text-[#FF8555] font-bold transition-colors">
             View All →
           </Link>
         </div>

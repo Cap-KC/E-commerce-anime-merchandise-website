@@ -1,5 +1,3 @@
-<<<<<<< HEAD
-=======
 // ============================================================================
 // prisma/schema.prisma
 //
@@ -23,7 +21,6 @@
 //    and set to NULL on delete rather than cascading).
 // ============================================================================
 
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 generator client {
   provider = "prisma-client-js"
 }
@@ -33,11 +30,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-<<<<<<< HEAD
-model Address {
-  id         String   @id @default(uuid())
-  userId     String
-=======
 // ----------------------------------------------------------------------------
 // USERS & ADDRESSES
 // ----------------------------------------------------------------------------
@@ -71,7 +63,6 @@ model Address {
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   fullName   String   @db.VarChar(100)
   line1      String   @db.VarChar(255)
   line2      String?  @db.VarChar(255)
@@ -81,85 +72,13 @@ model Address {
   country    String   @db.VarChar(100)
   phone      String   @db.VarChar(30)
   isDefault  Boolean  @default(false)
-<<<<<<< HEAD
-  createdAt  DateTime @default(now())
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-=======
 
   createdAt  DateTime @default(now())
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   @@index([userId])
   @@map("addresses")
 }
 
-<<<<<<< HEAD
-model CartItem {
-  id        String   @id @default(uuid())
-  cartId    String
-  productId String
-  quantity  Int      @default(1)
-  scale     String?  @db.VarChar(50)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-
-  @@unique([cartId, productId, scale])
-  @@index([productId])
-  @@map("cart_items")
-}
-
-model Cart {
-  id        String     @id @default(uuid())
-  userId    String     @unique
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  items     CartItem[]
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@map("carts")
-}
-
-model OrderItem {
-  id        String   @id @default(uuid())
-  orderId   String
-  productId String?
-  name      String   @db.VarChar(255)
-  image     String?  @db.VarChar(500)
-  price     Decimal  @db.Decimal(10, 2)
-  quantity  Int
-  scale     String?  @db.VarChar(50)
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product   Product? @relation(fields: [productId], references: [id])
-
-  @@index([orderId])
-  @@index([productId])
-  @@map("order_items")
-}
-
-model Order {
-  id              String               @id @default(uuid())
-  userId          String
-  shippingAddress String               @db.LongText
-  subtotal        Decimal              @db.Decimal(10, 2)
-  shipping        Decimal              @db.Decimal(10, 2)
-  tax             Decimal              @db.Decimal(10, 2)
-  total           Decimal              @db.Decimal(10, 2)
-  paymentMethod   orders_paymentMethod
-  paymentStatus   orders_paymentStatus @default(PENDING)
-  orderStatus     orders_orderStatus   @default(PROCESSING)
-  paymentIntentId String?              @db.VarChar(255)
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
-  items           OrderItem[]
-  user            User                 @relation(fields: [userId], references: [id])
-
-  @@index([orderStatus])
-  @@index([paymentStatus])
-  @@index([userId])
-  @@map("orders")
-=======
 // ----------------------------------------------------------------------------
 // PRODUCT CATALOG
 // ----------------------------------------------------------------------------
@@ -191,108 +110,30 @@ model Product {
   @@index([series])
   @@index([name])
   @@map("products")
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 }
 
 model ProductImage {
   id        String  @id @default(uuid())
   productId String
-<<<<<<< HEAD
-  url       String  @db.VarChar(500)
-  position  Int     @default(0)
-  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-=======
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   url       String  @db.VarChar(500)
   position  Int     @default(0)
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   @@index([productId])
   @@map("product_images")
 }
 
-<<<<<<< HEAD
-model ProductScaleOption {
-  id        String  @id @default(uuid())
-  productId String
-  label     String  @db.VarChar(50)
-  position  Int     @default(0)
-  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-
-  @@unique([productId, label])
-  @@map("product_scale_options")
-}
-
-model ProductTag {
-  id        String  @id @default(uuid())
-  productId String
-  tag       String  @db.VarChar(100)
-  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-=======
 model ProductTag {
   id        String  @id @default(uuid())
   productId String
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   tag       String  @db.VarChar(100)
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   @@unique([productId, tag])
   @@index([tag])
   @@map("product_tags")
 }
 
-<<<<<<< HEAD
-model Product {
-  id            String               @id @default(uuid())
-  name          String               @db.VarChar(255)
-  series        String               @db.VarChar(150)
-  category      String               @db.VarChar(100)
-  price         Decimal              @db.Decimal(10, 2)
-  originalPrice Decimal?             @db.Decimal(10, 2)
-  rating        Decimal              @default(0.00) @db.Decimal(3, 2)
-  reviewCount   Int                  @default(0)
-  tag           String?              @db.VarChar(50)
-  stock         Int                  @default(0)
-  description   String               @db.Text
-  specs         String?              @db.LongText
-  createdAt     DateTime             @default(now())
-  updatedAt     DateTime             @updatedAt
-  cart_items    CartItem[]
-  order_items   OrderItem[]
-  images        ProductImage[]
-  scaleOptions  ProductScaleOption[]
-  tags          ProductTag[]
-
-  @@index([category])
-  @@index([name])
-  @@index([series])
-  @@map("products")
-}
-
-model User {
-  id           String      @id @default(uuid())
-  firstName    String      @db.VarChar(50)
-  lastName     String      @db.VarChar(50)
-  email        String      @unique
-  passwordHash String      @db.VarChar(255)
-  phone        String?     @db.VarChar(30)
-  role         users_role  @default(CUSTOMER)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-  addresses    Address[]
-  carts        Cart?
-  orders       Order[]
-
-  @@map("users")
-}
-
-enum users_role {
-  CUSTOMER
-  ADMIN
-}
-
-enum orders_paymentMethod {
-=======
 model ProductScaleOption {
   id        String  @id @default(uuid())
   productId String
@@ -342,34 +183,22 @@ model CartItem {
 // ----------------------------------------------------------------------------
 
 enum PaymentMethod {
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   STRIPE
   PAYPAL
 }
 
-<<<<<<< HEAD
-enum orders_paymentStatus {
-=======
 enum PaymentStatus {
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   PENDING
   PAID
   FAILED
   REFUNDED
 }
 
-<<<<<<< HEAD
-enum orders_orderStatus {
-=======
 enum OrderStatus {
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   PROCESSING
   SHIPPED
   DELIVERED
   CANCELLED
-<<<<<<< HEAD
-}
-=======
 }
 
 model Order {
@@ -419,4 +248,3 @@ model OrderItem {
   @@index([productId])
   @@map("order_items")
 }
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50

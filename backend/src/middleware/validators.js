@@ -99,7 +99,6 @@ function validateShippingAddress(req, res, next) {
   next();
 }
 
-<<<<<<< HEAD
 /**
  * POST /api/products and PUT /api/products/:id (admin only)
  * Validates the "add/edit product" admin form. Numeric/array fields don't
@@ -165,15 +164,10 @@ function validateProduct(req, res, next) {
   next();
 }
 
-=======
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 module.exports = {
   validateRegister,
   validateLogin,
   validatePasswordChange,
   validateShippingAddress,
-<<<<<<< HEAD
   validateProduct,
-=======
->>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 };
