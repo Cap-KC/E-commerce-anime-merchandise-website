@@ -1,8 +1,5 @@
 // ============================================================================
 // src/controllers/productController.js
-//
-// Read-only endpoints for browsing the product catalog, plus the search
-// endpoint that powers the search bar in the Navbar on the frontend.
 // ============================================================================
 
 const asyncHandler = require('../utils/asyncHandler');
@@ -18,7 +15,10 @@ const { REGEX, isValid } = require('../utils/regexPatterns');
 const getProducts = asyncHandler(async (req, res) => {
   const { category, sort } = req.query;
 
-  let products = category ? productRepository.findByCategory(category) : productRepository.findAll();
+  // Added await here
+  let products = category
+    ? await productRepository.findByCategory(category)
+    : await productRepository.findAll();
 
   products = sortProducts(products, sort);
 
@@ -27,9 +27,6 @@ const getProducts = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/products/search?q=denji
- * This is the endpoint the Navbar search bar calls. We validate the query
- * text against SAFE_SEARCH_TEXT first (rejects anything containing weird
- * control characters), then delegate the actual matching to the repository.
  */
 const searchProducts = asyncHandler(async (req, res) => {
   const query = (req.query.q || '').trim();
@@ -43,16 +40,17 @@ const searchProducts = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Search text contains characters that are not allowed.');
   }
 
-  const results = productRepository.search(query);
+  // Added await here
+  const results = await productRepository.search(query);
   res.json({ success: true, data: { products: results, count: results.length, query } });
 });
 
 /**
  * GET /api/products/categories
- * Returns the distinct list of categories, used to build filter menus.
  */
 const getCategories = asyncHandler(async (req, res) => {
-  const products = productRepository.findAll();
+  // Added await here
+  const products = await productRepository.findAll();
   const categories = [...new Set(products.map((p) => p.category))];
   res.json({ success: true, data: { categories } });
 });
@@ -61,7 +59,8 @@ const getCategories = asyncHandler(async (req, res) => {
  * GET /api/products/:id
  */
 const getProductById = asyncHandler(async (req, res) => {
-  const product = productRepository.findById(req.params.id);
+  // Added await here
+  const product = await productRepository.findById(req.params.id);
   if (!product) {
     throw new ApiError(404, 'Product not found.');
   }
@@ -70,14 +69,14 @@ const getProductById = asyncHandler(async (req, res) => {
 
 /** Small helper to apply the "?sort=" query param. */
 function sortProducts(products, sort) {
-  const sorted = [...products];
+  const sorted = Array.isArray(products) ? [...products] : [];
   switch (sort) {
     case 'price_asc':
-      return sorted.sort((a, b) => a.price - b.price);
+      return sorted.sort((a, b) => Number(a.price) - Number(b.price));
     case 'price_desc':
-      return sorted.sort((a, b) => b.price - a.price);
+      return sorted.sort((a, b) => Number(b.price) - Number(a.price));
     case 'rating':
-      return sorted.sort((a, b) => b.rating - a.rating);
+      return sorted.sort((a, b) => Number(b.rating) - Number(a.rating));
     case 'newest':
       return sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     default:
@@ -86,24 +85,22 @@ function sortProducts(products, sort) {
 }
 
 // ----------------------------------------------------------------------------
-// ADMIN-ONLY endpoints below (see productRoutes.js - guarded by
-// requireAuth + requireAdmin + validateProduct).
+// ADMIN-ONLY endpoints below
 // ----------------------------------------------------------------------------
 
 /**
  * Turns the raw admin-form request body into the clean shape
- * productRepository.create/update expect, trimming strings and coercing
- * numbers so the database never receives stray whitespace or NaN.
+ * productRepository.create/update expect.
  */
-function normalizeProductPayload(body) {
+function normalizeProductPayload(body = {}) {
   const toNumberOrNull = (value) =>
     value === undefined || value === null || value === '' ? null : Number(value);
 
   return {
-    name: body.name.trim(),
-    series: body.series.trim(),
-    category: body.category.trim(),
-    price: Number(body.price),
+    name: body.name ? String(body.name).trim() : '',
+    series: body.series ? String(body.series).trim() : '',
+    category: body.category ? String(body.category).trim() : '',
+    price: Number(body.price) || 0,
     originalPrice: toNumberOrNull(body.originalPrice),
     rating: body.rating === undefined || body.rating === null || body.rating === '' ? 0 : Number(body.rating),
     reviewCount:
@@ -111,10 +108,9 @@ function normalizeProductPayload(body) {
         ? 0
         : parseInt(body.reviewCount, 10),
     tag: body.tag ? String(body.tag).trim() : null,
-    stock: parseInt(body.stock, 10),
-    description: body.description.trim(),
-    specs:
-      body.specs && typeof body.specs === 'object' && !Array.isArray(body.specs) ? body.specs : {},
+    stock: parseInt(body.stock, 10) || 0,
+    description: body.description ? String(body.description).trim() : '',
+    specs: body.specs && typeof body.specs === 'object' && !Array.isArray(body.specs) ? body.specs : {},
     images: Array.isArray(body.images) ? body.images.map((url) => String(url).trim()).filter(Boolean) : [],
     tags: Array.isArray(body.tags)
       ? [...new Set(body.tags.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean))]
@@ -137,9 +133,9 @@ const createProduct = asyncHandler(async (req, res) => {
 
 /**
  * PUT /api/products/:id (admin only)
- * Replaces a product's details (including its images/tags/scaleOptions).
  */
 const updateProduct = asyncHandler(async (req, res) => {
+  // Added await here
   const existing = await productRepository.findById(req.params.id);
   if (!existing) {
     throw new ApiError(404, 'Product not found.');
@@ -152,9 +148,9 @@ const updateProduct = asyncHandler(async (req, res) => {
 
 /**
  * DELETE /api/products/:id (admin only)
- * Permanently removes a product from the catalog.
  */
 const deleteProduct = asyncHandler(async (req, res) => {
+  // Added await here
   const existing = await productRepository.findById(req.params.id);
   if (!existing) {
     throw new ApiError(404, 'Product not found.');

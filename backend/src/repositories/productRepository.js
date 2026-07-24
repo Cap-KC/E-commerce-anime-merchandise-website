@@ -5,9 +5,36 @@
 // See userRepository.js for an explanation of why we use this pattern.
 // ============================================================================
 
+const { PrismaClient } = require('@prisma/client');
+const prisma = new PrismaClient();
+
 const database = require('../data/database');
 
 const COLLECTION = 'products';
+
+// Include helper for relational catalog queries
+const CATALOG_INCLUDE = {
+  images: { orderBy: { position: 'asc' } },
+  tags: true,
+  scaleOptions: { orderBy: { position: 'asc' } },
+};
+
+// Helper to format Prisma output if needed
+function toProduct(product) {
+  if (!product) return null;
+  return product;
+}
+
+// Helper to safely format `specs` field for Prisma String type
+function formatSpecs(specs) {
+  if (specs === undefined) return undefined;
+  if (specs === null) return null;
+  if (typeof specs === 'object') {
+    // If it's an empty object, save null, otherwise stringify JSON
+    return Object.keys(specs).length === 0 ? null : JSON.stringify(specs);
+  }
+  return String(specs);
+}
 
 const productRepository = {
   /** Every product in the catalog. */
@@ -27,11 +54,6 @@ const productRepository = {
 
   /**
    * Text search across product name, series/anime, and tags.
-   * "query" has already been validated/sanitized by the controller before
-   * it reaches here (see utils/regexPatterns.js -> SAFE_SEARCH_TEXT).
-   *
-   * Uses MySQL `LIKE` (via Prisma's `contains`) across the indexed
-   * name/series columns, plus a join through the tags table.
    */
   async search(query) {
     if (!query) return [];
@@ -61,13 +83,13 @@ const productRepository = {
   },
 
   /**
-   * Creates a product along with its images/tags/scaleOptions in one
-   * transaction. Used by the seed script (and, later, an admin panel).
+   * Creates a product along with its images/tags/scaleOptions in one transaction.
    */
-  async create({ images = [], tags = [], scaleOptions = [], ...data }) {
+  async create({ images = [], tags = [], scaleOptions = [], specs, ...data }) {
     const product = await prisma.product.create({
       data: {
         ...data,
+        specs: formatSpecs(specs),
         images: { create: images.map((url, position) => ({ url, position })) },
         tags: { create: tags.map((tag) => ({ tag })) },
         scaleOptions: { create: scaleOptions.map((label, position) => ({ label, position })) },
@@ -78,13 +100,9 @@ const productRepository = {
   },
 
   /**
-   * Updates a product's scalar fields (name, price, stock, etc.) and, when
-   * provided, fully REPLACES its images/tags/scaleOptions - the admin panel
-   * always sends the complete current list for those, so the simplest and
-   * safest thing is to wipe the old rows and re-insert the new ones rather
-   * than trying to diff them.
+   * Updates a product's scalar fields and relations.
    */
-  async update(id, { images, tags, scaleOptions, ...data }) {
+  async update(id, { images, tags, scaleOptions, specs, ...data }) {
     const nested = {};
     if (images !== undefined) {
       nested.images = { deleteMany: {}, create: images.map((url, position) => ({ url, position })) };
@@ -98,17 +116,18 @@ const productRepository = {
 
     const product = await prisma.product.update({
       where: { id },
-      data: { ...data, ...nested },
+      data: {
+        ...data,
+        ...(specs !== undefined && { specs: formatSpecs(specs) }),
+        ...nested,
+      },
       include: CATALOG_INCLUDE,
     });
     return toProduct(product);
   },
 
   /**
-   * Deletes a product entirely. Its images/tags/scaleOptions cascade-delete
-   * automatically (see schema.prisma). Past order line items are untouched
-   * since OrderItem stores its own frozen snapshot and only loses the
-   * `productId` link (set to NULL).
+   * Deletes a product entirely.
    */
   async remove(id) {
     await prisma.product.delete({ where: { id } });
