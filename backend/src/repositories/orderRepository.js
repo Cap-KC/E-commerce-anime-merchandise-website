@@ -1,6 +1,33 @@
 // ============================================================================
 // src/repositories/orderRepository.js
 //
+<<<<<<< HEAD
+// Handles all reads/writes for customer orders.
+// ============================================================================
+
+const { v4: uuidv4 } = require('uuid');
+const database = require('../data/database');
+
+const COLLECTION = 'orders';
+
+const orderRepository = {
+  /** All orders placed by one user, most recent first. */
+  findByUser(userId) {
+    return database
+      .find(COLLECTION, { userId })
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  },
+
+  /** Every order in the system (used by admin dashboards). */
+  findAll() {
+    return database
+      .find(COLLECTION, {})
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  },
+
+  findById(id) {
+    return database.findById(COLLECTION, id);
+=======
 // Handles all reads/writes for customer orders, backed by MySQL via
 // Prisma. Order.paymentMethod/paymentStatus/orderStatus are native MySQL
 // ENUMs (uppercase, e.g. "PAID"), but the rest of the app (controllers,
@@ -75,6 +102,7 @@ const orderRepository = {
       include: ORDER_INCLUDE,
     });
     return toOrder(order);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   },
 
   /**
@@ -82,6 +110,34 @@ const orderRepository = {
    * "paid" once Stripe/PayPal confirms the payment went through (see
    * paymentController.js).
    */
+<<<<<<< HEAD
+  create({ userId, items, shippingAddress, subtotal, shipping, tax, total, paymentMethod }) {
+    const order = {
+      id: uuidv4(),
+      userId,
+      items, // snapshot of { productId, name, price, quantity, scale, image }
+      shippingAddress,
+      subtotal,
+      shipping,
+      tax,
+      total,
+      paymentMethod, // 'stripe' | 'paypal'
+      paymentStatus: 'pending', // 'pending' | 'paid' | 'failed' | 'refunded'
+      orderStatus: 'processing', // 'processing' | 'shipped' | 'delivered' | 'cancelled'
+      paymentIntentId: null, // filled in once we create a Stripe PaymentIntent / PayPal order
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    database.insert(COLLECTION, order);
+    return order;
+  },
+
+  update(id, updates) {
+    return database.updateById(COLLECTION, id, {
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    });
+=======
   async create({ userId, items, shippingAddress, subtotal, shipping, tax, total, paymentMethod }) {
     const order = await prisma.order.create({
       data: {
@@ -117,6 +173,7 @@ const orderRepository = {
       include: ORDER_INCLUDE,
     });
     return toOrder(order);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   },
 };
 

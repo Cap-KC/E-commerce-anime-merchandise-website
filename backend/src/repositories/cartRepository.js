@@ -1,6 +1,24 @@
 // ============================================================================
 // src/repositories/cartRepository.js
 //
+<<<<<<< HEAD
+// Each user has exactly one cart. We store it as one record per user in the
+// "carts" collection, shaped like: { id, userId, items: [{ productId, quantity, scale }] }
+// ============================================================================
+
+const { v4: uuidv4 } = require('uuid');
+const database = require('../data/database');
+
+const COLLECTION = 'carts';
+
+function getOrCreateCart(userId) {
+  let cart = database.findOne(COLLECTION, { userId });
+  if (!cart) {
+    cart = { id: uuidv4(), userId, items: [], updatedAt: new Date().toISOString() };
+    database.insert(COLLECTION, cart);
+  }
+  return cart;
+=======
 // Each user has exactly one Cart row (see the `@unique` on Cart.userId in
 // prisma/schema.prisma), with CartItem rows underneath it - one per
 // { productId, scale } combination. cartController.js populates these raw
@@ -31,12 +49,21 @@ async function getOrCreateCart(userId) {
     include: { items: true },
   });
   return toRawCart(cart);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 }
 
 const cartRepository = {
   getOrCreateCart,
 
   /** Replace the entire items array for a user's cart (used by add/update/remove/clear). */
+<<<<<<< HEAD
+  saveItems(userId, items) {
+    const cart = getOrCreateCart(userId);
+    return database.updateById(COLLECTION, cart.id, {
+      items,
+      updatedAt: new Date().toISOString(),
+    });
+=======
   async saveItems(userId, items) {
     const cart = await prisma.cart.upsert({
       where: { userId },
@@ -67,6 +94,7 @@ const cartRepository = {
     });
 
     return toRawCart(updatedCart);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   },
 };
 

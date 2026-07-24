@@ -9,7 +9,11 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
+<<<<<<< HEAD
+import { Search, ShoppingCart, User, LogOut, Package, LayoutDashboard } from "lucide-react";
+=======
 import { Search, ShoppingCart, User, LogOut, Package } from "lucide-react";
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 import { Link, useNavigate } from "react-router";
 import { api } from "../../lib/api";
 import type { Product } from "../../lib/types";
@@ -169,6 +173,18 @@ export function Navbar() {
                     >
                       <Package className="w-4 h-4" /> My Orders
                     </Link>
+<<<<<<< HEAD
+                    {user.role === "admin" && (
+                      <Link
+                        to="/admin"
+                        onClick={() => setIsUserMenuOpen(false)}
+                        className="flex items-center gap-2 px-4 py-3 text-sm text-[#C5C6C7] hover:bg-white/5 transition-colors"
+                      >
+                        <LayoutDashboard className="w-4 h-4" /> Admin Dashboard
+                      </Link>
+                    )}
+=======
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
                     <button
                       onClick={handleLogout}
                       className="w-full flex items-center gap-2 px-4 py-3 text-sm text-[#C5C6C7] hover:bg-white/5 transition-colors"

@@ -26,7 +26,11 @@ const register = asyncHandler(async (req, res) => {
   const { firstName, lastName, email, password, phone } = req.body;
 
   // Make sure nobody else already registered with this email
+<<<<<<< HEAD
+  const existingUser = userRepository.findByEmail(email);
+=======
   const existingUser = await userRepository.findByEmail(email);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (existingUser) {
     throw new ApiError(409, 'An account with this email already exists.');
   }
@@ -34,7 +38,11 @@ const register = asyncHandler(async (req, res) => {
   // Hash the password before it ever touches our "database"
   const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
+<<<<<<< HEAD
+  const user = userRepository.createUser({ firstName, lastName, email, passwordHash, phone });
+=======
   const user = await userRepository.createUser({ firstName, lastName, email, passwordHash, phone });
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
 
   // Log the user in immediately after registering by handing back a token
   const token = generateToken(user);
@@ -52,7 +60,11 @@ const register = asyncHandler(async (req, res) => {
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
+<<<<<<< HEAD
+  const userWithHash = userRepository.findByEmail(email);
+=======
   const userWithHash = await userRepository.findByEmail(email);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   if (!userWithHash) {
     // Deliberately vague message - never reveal whether the EMAIL or the
     // PASSWORD was wrong, or you help attackers guess which emails are
@@ -65,10 +77,14 @@ const login = asyncHandler(async (req, res) => {
     throw new ApiError(401, 'Incorrect email or password.');
   }
 
+<<<<<<< HEAD
+  const { passwordHash, ...safeUser } = userWithHash;
+=======
   // Re-fetch through findById to get the sanitized shape (no password
   // hash, lowercase role, flattened addresses) that the rest of the app
   // and the frontend expect.
   const safeUser = await userRepository.findById(userWithHash.id);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   const token = generateToken(safeUser);
 
   res.json({

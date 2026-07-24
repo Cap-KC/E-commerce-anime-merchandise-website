@@ -15,7 +15,11 @@ const userRepository = require('../repositories/userRepository');
  * The frontend sends the token in the "Authorization" header like:
  *   Authorization: Bearer <token>
  */
+<<<<<<< HEAD
+function requireAuth(req, res, next) {
+=======
 async function requireAuth(req, res, next) {
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
   try {
     const authHeader = req.headers.authorization || '';
     const [scheme, token] = authHeader.split(' ');
@@ -28,7 +32,11 @@ async function requireAuth(req, res, next) {
     const decoded = verifyToken(token);
 
     // Make sure the user in the token still exists (e.g. wasn't deleted)
+<<<<<<< HEAD
+    const user = userRepository.findById(decoded.id);
+=======
     const user = await userRepository.findById(decoded.id);
+>>>>>>> 984beb4af0f8a9a628de6ed4eb4bc92638dd0f50
     if (!user) {
       throw new ApiError(401, 'Your session is no longer valid. Please log in again.');
     }
