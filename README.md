@@ -16,7 +16,7 @@ E-commerce-anime-merchandise-website-main/
 - 💳 **Payments** - Stripe (cards, Apple Pay, Klarna, Affirm) and PayPal
 - 🔍 **Search** - live search bar in the Navbar, powered by a real backend endpoint
 - 🗄️ **Database-agnostic** - ships with a zero-setup JSON-file store; swap in MongoDB/Postgres/etc later with no rewrites (see `backend/src/data/README.md`)
-- 📝 Every file is commented for beginners - explaining not just *what* the code does but *why*
+- 📝 Every file is commented for beginners - explaining not just _what_ the code does but _why_
 
 ## Quick Start
 
@@ -56,7 +56,7 @@ Payments will fail with a clear error until you add real test keys:
 1. **Stripe** - create a free account at https://dashboard.stripe.com, grab your
    test **secret** key for `backend/.env` (`STRIPE_SECRET_KEY`) and your test
    **publishable** key for `frontend/.env` (`VITE_STRIPE_PUBLISHABLE_KEY`).
-   Turn on Klarna/Affirm under *Settings → Payment methods* if you want them to
+   Turn on Klarna/Affirm under _Settings → Payment methods_ if you want them to
    appear for larger orders.
 2. **PayPal** - create a sandbox app at https://developer.paypal.com/dashboard/applications,
    then fill in `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` in `backend/.env` and
