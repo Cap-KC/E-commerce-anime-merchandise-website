@@ -1,10 +1,5 @@
 // ============================================================================
 // src/routes/paymentRoutes.js
-//
-// NOTE: the Stripe webhook route ("/stripe/webhook") is intentionally NOT
-// behind requireAuth, because Stripe's own servers call it directly - there
-// is no logged-in browser session involved. Its security instead comes
-// from verifying Stripe's cryptographic signature inside the controller.
 // ============================================================================
 
 const express = require('express');
@@ -16,14 +11,17 @@ const {
   getPaymentStatus,
   createPaypalOrder,
   capturePaypalOrder,
+  chargeMockPayment, // 1. Imported local mock charge controller
 } = require('../controllers/paymentController');
 const { requireAuth } = require('../middleware/auth');
 
-// Stripe webhook - no auth (see note above). Raw-body parsing for this
-// exact path is configured in src/app.js, BEFORE the global JSON parser.
+// Stripe webhook - no auth (verified via cryptographic signature inside controller)
 router.post('/stripe/webhook', stripeWebhook);
 
-// Everything else requires a logged-in customer
+// Local Sandbox Mock Payment Endpoint
+router.post('/charge', requireAuth, chargeMockPayment); // 2. Added route handler
+
+// Production Gateway Routes (Stripe & PayPal)
 router.post('/stripe/create-payment-intent', requireAuth, createStripePaymentIntent);
 router.get('/stripe/status/:orderId', requireAuth, getPaymentStatus);
 
