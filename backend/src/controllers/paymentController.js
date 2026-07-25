@@ -23,6 +23,56 @@ const { STRIPE_WEBHOOK_SECRET } = require('../config/env');
 const orderRepository = require('../repositories/orderRepository');
 
 /**
+ * POST /api/payments/charge
+ * Body: { orderId, cardNumber, expiry, cvc, amount, method }
+ *
+ * Local Sandbox Endpoint: Processes a simulated mock payment for testing
+ * checkout without needing external payment provider keys.
+ */
+const chargeMockPayment = asyncHandler(async (req, res) => {
+  const { orderId, cardNumber } = req.body;
+
+  if (!orderId) {
+    throw new ApiError(400, 'Order ID is required.');
+  }
+
+  const order = await orderRepository.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, 'Order not found.');
+  }
+
+  // Security check: ensure order belongs to logged-in user
+  if (order.userId !== req.user.id) {
+    throw new ApiError(403, 'This is not your order.');
+  }
+
+  if (order.paymentStatus === 'paid') {
+    throw new ApiError(400, 'This order has already been paid.');
+  }
+
+  // Simulate card decline if card number ends in '0000'
+  const sanitizedCard = cardNumber ? String(cardNumber).replace(/\s+/g, '') : '';
+  if (sanitizedCard.endsWith('0000')) {
+    throw new ApiError(400, 'Your card was declined. Use a different card number to test.');
+  }
+
+  // Generate simulated transaction ID
+  const transactionId = `txn_mock_${Math.random().toString(36).substring(2, 10)}`;
+
+  // Mark order as paid in the database repository
+  await orderRepository.update(order.id, {
+    paymentStatus: 'paid',
+    paymentIntentId: transactionId,
+  });
+
+  res.json({
+    success: true,
+    transactionId,
+    message: 'Mock payment processed successfully.',
+  });
+});
+
+/**
  * POST /api/payments/stripe/create-payment-intent
  * Body: { orderId }
  *
@@ -177,6 +227,7 @@ const capturePaypalOrder = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  chargeMockPayment,
   createStripePaymentIntent,
   stripeWebhook,
   getPaymentStatus,

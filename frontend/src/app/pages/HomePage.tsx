@@ -279,9 +279,14 @@ export function HomePage() {
             ))}
           </div>
           <div className="text-center">
-            <button className="bg-[#8A2BE2] hover:bg-[#9B3CF2] text-white px-8 py-4 rounded-lg font-bold text-lg transition-all shadow-[0_0_20px_rgba(138,43,226,0.3)] hover:shadow-[0_0_30px_rgba(138,43,226,0.5)]">
-              Share Your Style on Instagram
-            </button>
+            <a
+              href="https://instagram.com/true_warrior_merch"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block bg-[#8A2BE2] hover:bg-[#9B3CF2] text-white px-8 py-4 rounded-lg font-bold text-lg transition-all shadow-[0_0_20px_rgba(138,43,226,0.3)] hover:shadow-[0_0_30px_rgba(138,43,226,0.5)]"
+            >
+              Share Your Style on Instagram (@true_warrior_merch)
+            </a>
           </div>
         </div>
       </section>

@@ -79,7 +79,9 @@ async function request<T>(
     );
   }
 
-  return body.data as T;
+ // Replace this:
+// return body.data as T;
+return (body?.data !== undefined ? body.data : body) as T;
 }
 
 // Thin convenience wrappers so call sites read naturally, e.g.
