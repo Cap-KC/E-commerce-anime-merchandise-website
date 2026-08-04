@@ -88,7 +88,7 @@ export function Navbar() {
           {/* Logo */}
           <Link to="/" className="shrink-0">
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              ANIME<span className="text-[#FF6B35]">STORE</span>
+              TRUE WARRIOR <span className="text-[#FF6B35]">MERCH</span>
             </h1>
           </Link>
 

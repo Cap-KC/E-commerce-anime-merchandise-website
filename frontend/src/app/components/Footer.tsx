@@ -59,7 +59,7 @@ export function Footer() {
         </div>
 
         <div className="pt-8 border-t border-white/10 text-center text-[#C5C6C7]">
-          <p>&copy; 2026 AnimeStore. All rights reserved. All anime characters and series are property of their respective owners.</p>
+          <p>&copy; 2026 True Warrior Merch. All rights reserved. All anime characters and series are property of their respective owners.</p>
         </div>
       </div>
     </footer>

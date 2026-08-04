@@ -40,7 +40,7 @@ export function RegisterPage() {
     setIsSubmitting(true);
     try {
       await register(form);
-      toast.success("Account created! Welcome to AnimeStore.");
+      toast.success("Account created! Welcome to True Warrior Merch.");
       navigate("/");
     } catch (err) {
       if (err instanceof ApiError && err.details) {
