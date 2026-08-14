@@ -69,13 +69,6 @@ Payments will fail with a clear error until you add real test keys:
 Everything else (auth, cart, search, browsing) works immediately without any
 payment keys configured.
 
-## Choosing a Real Database Later
-
-This project intentionally ships with a simple JSON-file "database" so it runs
-with zero setup. When you're ready to commit to MongoDB, PostgreSQL, or
-anything else, read `backend/src/data/README.md` - it explains exactly which
-one file to change. None of your routes, controllers, or business logic need
-to be rewritten.
 
 ## Project Structure Highlights
 
