@@ -11,7 +11,7 @@ import { Link, useParams } from "react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import * as Accordion from "@radix-ui/react-accordion";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import type { Product } from "../../lib/types";
 import { useCart } from "../../context/CartContext";
 import { useAuth } from "../../context/AuthContext";
@@ -30,6 +30,30 @@ export function ProductDetailPage() {
   const [quantity, setQuantity] = useState(1);
   const [selectedScale, setSelectedScale] = useState<string | undefined>(undefined);
   const [isAddingToCart, setIsAddingToCart] = useState(false);
+  const [isWishlisted, setIsWishlisted] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    try {
+      const saved: string[] = JSON.parse(localStorage.getItem("animestore_wishlist") || "[]");
+      setIsWishlisted(saved.includes(id));
+    } catch {
+      setIsWishlisted(false);
+    }
+  }, [id]);
+
+  function toggleWishlist() {
+    if (!id) return;
+    try {
+      const saved: string[] = JSON.parse(localStorage.getItem("animestore_wishlist") || "[]");
+      const next = saved.includes(id) ? saved.filter((item) => item !== id) : [...saved, id];
+      localStorage.setItem("animestore_wishlist", JSON.stringify(next));
+      setIsWishlisted(next.includes(id));
+      toast.success(next.includes(id) ? "Saved to wishlist." : "Removed from wishlist.");
+    } catch {
+      toast.error("Could not update wishlist.");
+    }
+  }
 
   // Re-fetch whenever the :id in the URL changes (e.g. clicking a related product)
   useEffect(() => {
@@ -58,6 +82,10 @@ export function ProductDetailPage() {
 
   async function handleAddToCart() {
     if (!product) return;
+    if (product.stock <= 0) {
+      toast.error("This product is currently out of stock.");
+      return;
+    }
     if (!user) {
       toast.info("Please log in to add items to your cart.");
       return;
@@ -66,8 +94,8 @@ export function ProductDetailPage() {
     try {
       await addToCart(product.id, quantity, selectedScale);
       toast.success("Added to cart!");
-    } catch {
-      toast.error("Could not add to cart. Please try again.");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not add to cart. Please try again.");
     } finally {
       setIsAddingToCart(false);
     }
@@ -151,11 +179,15 @@ export function ProductDetailPage() {
                   {product.rating} ({product.reviewCount} reviews)
                 </span>
               </div>
-              {product.stock <= 10 && (
+              {product.stock === 0 ? (
+                <div className="inline-block bg-red-500/20 border border-red-500 text-red-400 px-4 py-2 rounded-full mb-6">
+                  <span className="font-bold">Out of Stock</span>
+                </div>
+              ) : product.stock <= 10 ? (
                 <div className="inline-block bg-[#FF6B35]/20 border border-[#FF6B35] text-[#FF6B35] px-4 py-2 rounded-full mb-6">
                   <span className="font-bold">Only {product.stock} left!</span>
                 </div>
-              )}
+              ) : null}
             </div>
 
             {/* Pricing */}
@@ -199,15 +231,27 @@ export function ProductDetailPage() {
               <label className="block text-white mb-3">Quantity</label>
               <div className="flex items-center gap-4">
                 <div className="flex items-center bg-[#1F2833] border border-white/10 rounded-lg">
-                  <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="p-4 hover:bg-white/5 transition-colors">
+                  <button
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                    disabled={product.stock === 0 || quantity <= 1}
+                    className="p-4 hover:bg-white/5 disabled:opacity-40 transition-colors"
+                    aria-label="Decrease quantity"
+                  >
                     <Minus className="w-5 h-5 text-white" />
                   </button>
-                  <span className="px-6 text-xl font-bold text-white">{quantity}</span>
-                  <button onClick={() => setQuantity(Math.min(5, quantity + 1))} className="p-4 hover:bg-white/5 transition-colors">
+                  <span className="px-6 text-xl font-bold text-white">{product.stock === 0 ? 0 : quantity}</span>
+                  <button
+                    onClick={() => setQuantity(Math.min(Math.min(5, product.stock), quantity + 1))}
+                    disabled={product.stock === 0 || quantity >= Math.min(5, product.stock)}
+                    className="p-4 hover:bg-white/5 disabled:opacity-40 transition-colors"
+                    aria-label="Increase quantity"
+                  >
                     <Plus className="w-5 h-5 text-white" />
                   </button>
                 </div>
-                <span className="text-[#C5C6C7]">Max 5 per customer</span>
+                <span className="text-[#C5C6C7]">
+                  {product.stock === 0 ? "Currently unavailable" : `Max ${Math.min(5, product.stock)} per customer`}
+                </span>
               </div>
             </div>
 
@@ -215,13 +259,22 @@ export function ProductDetailPage() {
             <div className="flex gap-4 mb-8">
               <button
                 onClick={handleAddToCart}
-                disabled={isAddingToCart}
+                disabled={isAddingToCart || product.stock === 0}
                 className="flex-1 bg-[#FF6B35] hover:bg-[#FF8555] disabled:opacity-50 text-white py-4 rounded-lg font-bold text-lg transition-all shadow-[0_0_20px_rgba(255,107,53,0.3)] hover:shadow-[0_0_30px_rgba(255,107,53,0.5)]"
               >
-                {isAddingToCart ? "ADDING..." : "ADD TO CART"}
+                {product.stock === 0 ? "OUT OF STOCK" : isAddingToCart ? "ADDING..." : "ADD TO CART"}
               </button>
-              <button className="bg-[#1F2833] hover:bg-[#2A3540] border border-white/10 text-white p-4 rounded-lg transition-all">
-                <Heart className="w-6 h-6" />
+              <button
+                type="button"
+                onClick={toggleWishlist}
+                aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                className={`border p-4 rounded-lg transition-all ${
+                  isWishlisted
+                    ? "bg-[#FF6B35]/20 border-[#FF6B35] text-[#FF6B35]"
+                    : "bg-[#1F2833] hover:bg-[#2A3540] border-white/10 text-white"
+                }`}
+              >
+                <Heart className={`w-6 h-6 ${isWishlisted ? "fill-[#FF6B35]" : ""}`} />
               </button>
             </div>
 

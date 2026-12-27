@@ -168,23 +168,35 @@ async function seed() {
   }
   console.log(`✅ Seeded ${products.length} products.`);
 
-  // Create a demo admin account if one doesn't already exist, so you can
-  // log in and test admin-only endpoints (like updating order status)
-  // right away. CHANGE THIS PASSWORD before deploying anywhere real.
-  const existingAdmin = await prisma.user.findUnique({ where: { email: 'admin@animestore.test' } });
+  // Create an admin account if one doesn't already exist.
+  // In production, refuse to seed weak default credentials unless explicitly provided via env vars.
+  const isProduction = process.env.NODE_ENV === 'production';
+  const adminEmail = process.env.ADMIN_EMAIL || (isProduction ? '' : 'admin@animestore.test');
+  const adminPassword = process.env.ADMIN_PASSWORD || (isProduction ? '' : 'AdminPass123!');
+
+  if (!adminEmail || !adminPassword) {
+    console.log('ℹ️  Skipping admin seed in production (set ADMIN_EMAIL and ADMIN_PASSWORD to seed an admin account).');
+    return;
+  }
+
+  if (isProduction && (adminPassword === 'AdminPass123!' || adminPassword.length < 12)) {
+    throw new Error('Refusing to seed weak admin password in production. Use a strong 12+ character ADMIN_PASSWORD.');
+  }
+
+  const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail.toLowerCase() } });
   if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    const passwordHash = await bcrypt.hash(adminPassword, 12);
     await prisma.user.create({
       data: {
         firstName: 'Store',
         lastName: 'Admin',
-        email: 'admin@animestore.test',
+        email: adminEmail.toLowerCase(),
         passwordHash,
         phone: null,
         role: 'ADMIN',
       },
     });
-    console.log('✅ Seeded admin account -> email: admin@animestore.test / password: AdminPass123!');
+    console.log(`✅ Seeded admin account -> email: ${adminEmail}${isProduction ? '' : ' / password: ' + adminPassword}`);
   } else {
     console.log('ℹ️  Admin account already exists, skipping.');
   }

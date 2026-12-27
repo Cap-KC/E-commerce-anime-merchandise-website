@@ -1,17 +1,34 @@
 // ============================================================================
-// server.js  (project entry point - this is what "npm start" runs)
-//
-// Keeping this file tiny on purpose: it just loads the fully-configured
-// Express app from src/app.js and starts it listening. All the actual
-// setup logic lives in src/app.js so it stays easy to find.
+// server.js (project entry point - started by "npm start")
 // ============================================================================
 
 const app = require('./src/app');
-const { PORT } = require('./src/config/env');
+const { PORT, IS_PRODUCTION } = require('./src/config/env');
+const prisma = require('./src/config/prismaClient');
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log('====================================================');
-  console.log(`🚀 Anime Store API running at http://localhost:${PORT}`);
-  console.log(`   Health check: http://localhost:${PORT}/api/health`);
+  console.log(`Anime Store API running on port ${PORT} (${IS_PRODUCTION ? 'production' : 'development'})`);
+  console.log(`Health check: http://localhost:${PORT}/api/health`);
   console.log('====================================================');
 });
+
+async function shutdown(signal) {
+  console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+  server.close(async () => {
+    try {
+      await prisma.$disconnect();
+    } catch (err) {
+      console.error('Error disconnecting Prisma:', err);
+    }
+    process.exit(0);
+  });
+
+  setTimeout(() => {
+    console.error('Forced shutdown after timeout.');
+    process.exit(1);
+  }, 10000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

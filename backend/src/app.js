@@ -1,20 +1,21 @@
 // ============================================================================
 // src/app.js
 //
-// This file builds the Express application: it sets up global middleware
-// (CORS, JSON body parsing, logging) and mounts every route file under its
-// "/api/..." path. server.js (in the project root) is what actually starts
-// this app listening on a port.
+// Production-hardened Express application: security headers (helmet),
+// rate limiting, strict CORS, body size limits, DB-backed health check,
+// and feature routes.
 // ============================================================================
-// MUST be as early as possible, before any other imports that read env vars.
 require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
 const morgan = require('morgan');
 
-const { CLIENT_URL } = require('./config/env');
+const { ALLOWED_ORIGINS, IS_PRODUCTION } = require('./config/env');
+const prisma = require('./config/prismaClient');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const authRoutes = require('./routes/authRoutes');
@@ -26,55 +27,107 @@ const paymentRoutes = require('./routes/paymentRoutes');
 
 const app = express();
 
-// --- Global middleware -----------------------------------------------------
+// Trust first reverse proxy (Render, Railway, Cloudflare, Nginx) so rate
+// limiting and secure cookies see the real client IP & HTTPS protocol.
+app.set('trust proxy', 1);
 
-// Logs every incoming request to the console (method, path, status, time) -
-// very handy while developing so you can see what the frontend is calling.
-app.use(morgan('dev'));
+// Hide Express fingerprint header
+app.disable('x-powered-by');
 
-// CORS = Cross-Origin Resource Sharing. Browsers block a webpage from
-// calling an API on a different origin (domain+port) unless that API
-// explicitly allows it. Our frontend runs on a different port than this
-// backend, so we allow just that one origin, and allow cookies/auth
-// headers to be sent ("credentials: true").
+// --- Security headers ------------------------------------------------------
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+
+// --- Request logging -------------------------------------------------------
+app.use(morgan(IS_PRODUCTION ? 'combined' : 'dev'));
+
+// --- Strict CORS -----------------------------------------------------------
 app.use(
   cors({
-    origin: CLIENT_URL,
+    origin(origin, callback) {
+      // Allow server-to-server calls (Stripe webhooks, health checks, curl)
+      // that don't send an Origin header.
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (ALLOWED_ORIGINS.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} is not allowed by CORS.`));
+    },
     credentials: true,
   })
 );
 
-// ⚠️ IMPORTANT: the Stripe webhook route needs the RAW (un-parsed) request
-// body to verify Stripe's signature, so we register a raw-body parser for
-// ONLY that one path, BEFORE the general express.json() parser below would
-// otherwise consume the body first.
-app.use('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }));
+// --- Stripe webhook RAW body (must run BEFORE express.json) ----------------
+app.use('/api/payments/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 
-// Parses incoming JSON request bodies into req.body for every other route.
-app.use(express.json());
-
-// Parses cookies into req.cookies (not required for the header-based JWT
-// approach used here, but included so it's ready if you switch to
-// httpOnly-cookie-based auth later, which is even more secure).
+// --- JSON body parser with size limit to prevent payload-flood DoS ---------
+app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
-// --- Health check ------------------------------------------------------
-// Simple endpoint to confirm the server is alive - useful for uptime
-// monitors and for quickly checking the backend is running in the browser.
-app.get('/api/health', (req, res) => {
-  res.json({ success: true, message: 'Anime store API is running.', timestamp: new Date().toISOString() });
+// --- Rate limiting ---------------------------------------------------------
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/payments/stripe/webhook' || req.path === '/health',
+  message: { success: false, message: 'Too many requests. Please try again shortly.' },
 });
 
-// --- Feature routes ------------------------------------------------------
-app.use('/api/auth', authRoutes);
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many authentication attempts. Please wait 15 minutes and try again.' },
+});
+
+const checkoutLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/stripe/webhook',
+  message: { success: false, message: 'Too many checkout requests. Please wait a moment and try again.' },
+});
+
+app.use('/api', apiLimiter);
+
+// --- Health check (verifies DB connectivity for load balancers) ------------
+app.get('/api/health', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      success: true,
+      message: 'Anime store API is running.',
+      database: 'connected',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('[HealthCheck] Database check failed:', err);
+    res.status(503).json({
+      success: false,
+      message: 'Service unavailable: database connection failed.',
+      database: 'disconnected',
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+// --- Feature routes --------------------------------------------------------
+app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/cart', cartRoutes);
-app.use('/api/orders', orderRoutes);
-app.use('/api/payments', paymentRoutes);
+app.use('/api/orders', checkoutLimiter, orderRoutes);
+app.use('/api/payments', checkoutLimiter, paymentRoutes);
 
-// --- Error handling (must be registered LAST) -----------------------------
-app.use(notFoundHandler); // catches any request that didn't match a route above
-app.use(errorHandler); // catches every error thrown/passed via next(err)
+// --- Error handling (must be registered LAST) ------------------------------
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 module.exports = app;

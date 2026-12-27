@@ -4,51 +4,117 @@
 
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { CheckCircle } from "lucide-react";
+import { Banknote, CheckCircle, Clock } from "lucide-react";
 import { api } from "../../lib/api";
+import { useCart } from "../../context/CartContext";
 import type { Order } from "../../lib/types";
+
+const PAYMENT_METHOD_LABEL: Record<Order["paymentMethod"], string> = {
+  stripe: "Card / Express (Stripe)",
+  paypal: "PayPal",
+  cod: "Cash on Delivery",
+};
 
 export function OrderConfirmationPage() {
   const [searchParams] = useSearchParams();
   const orderId = searchParams.get("orderId");
+  const { refreshCart } = useCart();
   const [order, setOrder] = useState<Order | null>(null);
 
   useEffect(() => {
+    refreshCart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!orderId) return;
-    api
-      .get<{ order: Order }>(`/orders/${orderId}`)
-      .then((data) => setOrder(data.order))
-      .catch(() => setOrder(null));
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    async function fetchOrder(attemptsLeft: number) {
+      try {
+        const data = await api.get<{ order: Order }>(`/orders/${orderId}`);
+        if (cancelled) return;
+        setOrder(data.order);
+
+        // If Stripe just redirected back, webhook confirmation may arrive a second later
+        if (data.order.paymentMethod === "stripe" && data.order.paymentStatus === "pending" && attemptsLeft > 0) {
+          pollTimer = setTimeout(() => fetchOrder(attemptsLeft - 1), 2000);
+        } else if (data.order.paymentStatus === "paid") {
+          refreshCart();
+        }
+      } catch {
+        if (!cancelled) setOrder(null);
+      }
+    }
+
+    fetchOrder(5);
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
+
+  const isCod = order?.paymentMethod === "cod";
+  const isWaitingWebhook = order?.paymentMethod === "stripe" && order?.paymentStatus === "pending";
 
   return (
     <div className="bg-[#0B0C10] min-h-[70vh] flex flex-col items-center justify-center px-6 text-center py-16">
-      <CheckCircle className="w-16 h-16 text-[#FF6B35] mb-6" />
-      <h1 className="text-4xl font-bold text-white mb-3">Order Confirmed!</h1>
+      {isWaitingWebhook ? (
+        <Clock className="w-16 h-16 text-yellow-400 mb-6" />
+      ) : (
+        <CheckCircle className="w-16 h-16 text-[#FF6B35] mb-6" />
+      )}
+
+      <h1 className="text-4xl font-bold text-white mb-3">
+        {isWaitingWebhook ? "Confirming Payment..." : "Order Confirmed!"}
+      </h1>
       <p className="text-[#C5C6C7] mb-8 max-w-md">
-        Thank you for your order. A confirmation has been recorded, and you can track its status from your order
-        history at any time.
+        {isCod
+          ? "Thank you for your order! Your items have been reserved. Please have the exact cash amount ready when your package is delivered."
+          : isWaitingWebhook
+          ? "We're finalizing your payment confirmation with Stripe. You can check your order status below or in your order history."
+          : "Thank you for your order. A confirmation has been recorded, and you can track its status from your order history at any time."}
       </p>
 
       {order && (
-        <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6 max-w-md w-full text-left mb-8">
-          <div className="flex justify-between text-sm mb-2">
+        <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6 max-w-md w-full text-left mb-8 space-y-2.5">
+          <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Order ID</span>
             <span className="text-white font-mono">{order.id.slice(0, 8)}</span>
           </div>
-          <div className="flex justify-between text-sm mb-2">
+          <div className="flex justify-between text-sm">
+            <span className="text-[#C5C6C7]">Payment Method</span>
+            <span className="text-white font-medium">{PAYMENT_METHOD_LABEL[order.paymentMethod]}</span>
+          </div>
+          <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Total</span>
             <span className="text-white font-bold">${order.total.toFixed(2)}</span>
           </div>
           <div className="flex justify-between text-sm">
-            <span className="text-[#C5C6C7]">Status</span>
-            <span className="text-[#FF6B35] font-bold capitalize">{order.paymentStatus}</span>
+            <span className="text-[#C5C6C7]">Payment Status</span>
+            <span className="text-[#FF6B35] font-bold capitalize">
+              {isCod && order.paymentStatus === "pending" ? "Pay on Delivery" : order.paymentStatus}
+            </span>
           </div>
+          <div className="flex justify-between text-sm">
+            <span className="text-[#C5C6C7]">Fulfillment Status</span>
+            <span className="text-white capitalize">{order.orderStatus}</span>
+          </div>
+
+          {isCod && (
+            <div className="mt-3 pt-3 border-t border-white/10 flex items-center gap-2 text-xs text-[#C5C6C7]">
+              <Banknote className="w-4 h-4 text-[#FF6B35] shrink-0" />
+              <span>Amount due on delivery: ${order.total.toFixed(2)}</span>
+            </div>
+          )}
         </div>
       )}
 
-      <div className="flex gap-4">
-        <Link to="/" className="bg-[#FF6B35] hover:bg-[#FF8555] text-white px-8 py-3 rounded-lg font-bold transition-all">
+      <div className="flex flex-wrap justify-center gap-4">
+        <Link to="/products" className="bg-[#FF6B35] hover:bg-[#FF8555] text-white px-8 py-3 rounded-lg font-bold transition-all">
           Continue Shopping
         </Link>
         <Link

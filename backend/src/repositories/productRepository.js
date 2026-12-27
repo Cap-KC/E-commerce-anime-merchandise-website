@@ -1,13 +1,5 @@
 // ============================================================================
 // src/repositories/productRepository.js
-//
-// Handles all reads/writes for "products" (the anime merch catalog),
-// backed by MySQL via Prisma instead of the JSON-file database.
-//
-// Images, tags, and scale options live in their own tables (see
-// prisma/schema.prisma), so every query below `include`s them and
-// `toProduct()` flattens the result back into the same shape the
-// frontend has always expected (see frontend/src/lib/types.ts).
 // ============================================================================
 
 const prisma = require('../config/prismaClient');
@@ -18,7 +10,6 @@ const CATALOG_INCLUDE = {
   scaleOptions: { orderBy: { position: 'asc' } },
 };
 
-/** Formats `specs` safely into a String (or null) for Prisma. */
 function formatSpecs(specs) {
   if (specs === undefined) return undefined;
   if (specs === null) return null;
@@ -28,7 +19,6 @@ function formatSpecs(specs) {
   return String(specs);
 }
 
-/** Parses stringified `specs` back into an Object if needed by the frontend. */
 function parseSpecs(specs) {
   if (!specs) return {};
   if (typeof specs === 'object') return specs;
@@ -39,7 +29,20 @@ function parseSpecs(specs) {
   }
 }
 
-/** Converts a Prisma `Product` (with relations included) into the flat shape the frontend expects. */
+function getOrderBy(sort) {
+  switch (sort) {
+    case 'price_asc':
+      return { price: 'asc' };
+    case 'price_desc':
+      return { price: 'desc' };
+    case 'rating':
+      return { rating: 'desc' };
+    case 'newest':
+    default:
+      return { createdAt: 'desc' };
+  }
+}
+
 function toProduct(product) {
   if (!product) return null;
   return {
@@ -63,17 +66,15 @@ function toProduct(product) {
 }
 
 const productRepository = {
-  /** 
-   * Fetches products with pagination support.
-   * If `page` or `limit` are not supplied, defaults to all records without pagination.
-   */
-  async findAll({ page, limit } = {}) {
+  async findAll({ page, limit, sort } = {}) {
+    const orderBy = getOrderBy(sort);
+
     if (page && limit) {
       const skip = (page - 1) * limit;
       const [products, total] = await Promise.all([
         prisma.product.findMany({
           include: CATALOG_INCLUDE,
-          orderBy: { createdAt: 'desc' },
+          orderBy,
           skip,
           take: limit,
         }),
@@ -84,12 +85,11 @@ const productRepository = {
 
     const products = await prisma.product.findMany({
       include: CATALOG_INCLUDE,
-      orderBy: { createdAt: 'desc' },
+      orderBy,
     });
     return products.map(toProduct);
   },
 
-  /** A single product by id, or null if it doesn't exist. */
   async findById(id) {
     const product = await prisma.product.findUnique({
       where: { id },
@@ -98,17 +98,16 @@ const productRepository = {
     return toProduct(product);
   },
 
-  /** 
-   * Fetches products belonging to one category with optional pagination support.
-   */
-  async findByCategory(category, { page, limit } = {}) {
+  async findByCategory(category, { page, limit, sort } = {}) {
+    const orderBy = getOrderBy(sort);
+
     if (page && limit) {
       const skip = (page - 1) * limit;
       const [products, total] = await Promise.all([
         prisma.product.findMany({
           where: { category },
           include: CATALOG_INCLUDE,
-          orderBy: { createdAt: 'desc' },
+          orderBy,
           skip,
           take: limit,
         }),
@@ -120,14 +119,11 @@ const productRepository = {
     const products = await prisma.product.findMany({
       where: { category },
       include: CATALOG_INCLUDE,
-      orderBy: { createdAt: 'desc' },
+      orderBy,
     });
     return products.map(toProduct);
   },
 
-  /**
-   * Text search across product name, anime series, category, and tags.
-   */
   async search(query) {
     if (!query) return [];
 
@@ -142,11 +138,11 @@ const productRepository = {
       },
       include: CATALOG_INCLUDE,
       orderBy: { createdAt: 'desc' },
+      take: 100,
     });
     return products.map(toProduct);
   },
 
-  /** The distinct list of categories currently in the catalog. */
   async findCategories() {
     const rows = await prisma.product.findMany({
       distinct: ['category'],
@@ -155,18 +151,13 @@ const productRepository = {
     return rows.map((row) => row.category);
   },
 
-  /**
-   * Returns distinct anime series along with their latest primary product image.
-   */
   async findTrendingAnimeWithImages() {
-    // 1. Get distinct series names from products
     const seriesRows = await prisma.product.findMany({
       distinct: ['series'],
       select: { series: true },
       where: { series: { not: '' } },
     });
 
-    // 2. Fetch the latest product's first image for each series
     const trendingList = await Promise.all(
       seriesRows.map(async (row, index) => {
         const latestProduct = await prisma.product.findFirst({
@@ -177,7 +168,7 @@ const productRepository = {
           },
         });
 
-        const image = latestProduct?.images[0]?.url || '/placeholder.jpg';
+        const image = latestProduct?.images[0]?.url || '';
 
         return {
           id: index + 1,
@@ -190,9 +181,6 @@ const productRepository = {
     return trendingList;
   },
 
-  /**
-   * Creates a product along with its images/tags/scaleOptions in one transaction.
-   */
   async create({ images = [], tags = [], scaleOptions = [], specs, ...data }) {
     const product = await prisma.product.create({
       data: {
@@ -207,9 +195,6 @@ const productRepository = {
     return toProduct(product);
   },
 
-  /**
-   * Updates a product's scalar fields and relations.
-   */
   async update(id, { images, tags, scaleOptions, specs, ...data }) {
     const nested = {};
     if (images !== undefined) {
@@ -234,7 +219,6 @@ const productRepository = {
     return toProduct(product);
   },
 
-  /** Deletes a product entirely. */
   async remove(id) {
     await prisma.product.delete({ where: { id } });
   },
