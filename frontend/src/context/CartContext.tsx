@@ -1,10 +1,5 @@
 // ============================================================================
 // src/context/CartContext.tsx
-//
-// Shares the shopping cart (and cart actions like addToCart) with every
-// component, and keeps the Navbar's cart icon badge in sync automatically.
-// The cart lives on the BACKEND (tied to the logged-in user), so this
-// context is really just a thin, always-up-to-date "cache" of it.
 // ============================================================================
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
@@ -16,8 +11,8 @@ interface CartContextValue {
   cart: Cart;
   isLoading: boolean;
   addToCart: (productId: string, quantity?: number, scale?: string) => Promise<void>;
-  updateQuantity: (productId: string, quantity: number) => Promise<void>;
-  removeFromCart: (productId: string) => Promise<void>;
+  updateQuantity: (productId: string, quantity: number, scale?: string | null) => Promise<void>;
+  removeFromCart: (productId: string, scale?: string | null) => Promise<void>;
   clearCart: () => Promise<void>;
   refreshCart: () => Promise<void>;
 }
@@ -27,7 +22,7 @@ const EMPTY_CART: Cart = { items: [], subtotal: 0, itemCount: 0 };
 const CartContext = createContext<CartContextValue | undefined>(undefined);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth(); // the cart only exists for logged-in users
+  const { user } = useAuth();
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -40,12 +35,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
     try {
       const data = await api.get<Cart>("/cart");
       setCart(data);
+    } catch {
+      setCart(EMPTY_CART);
     } finally {
       setIsLoading(false);
     }
   }
 
-  // Whenever the logged-in user changes (login/logout), reload their cart.
   useEffect(() => {
     refreshCart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -56,13 +52,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setCart(data);
   }
 
-  async function updateQuantity(productId: string, quantity: number) {
-    const data = await api.put<Cart>(`/cart/${productId}`, { quantity });
+  async function updateQuantity(productId: string, quantity: number, scale?: string | null) {
+    const data = await api.put<Cart>(`/cart/${productId}`, { quantity, scale: scale ?? null });
     setCart(data);
   }
 
-  async function removeFromCart(productId: string) {
-    const data = await api.delete<Cart>(`/cart/${productId}`);
+  async function removeFromCart(productId: string, scale?: string | null) {
+    const query = scale !== undefined ? `?scale=${encodeURIComponent(scale ?? "")}` : "";
+    const data = await api.delete<Cart>(`/cart/${productId}${query}`);
     setCart(data);
   }
 

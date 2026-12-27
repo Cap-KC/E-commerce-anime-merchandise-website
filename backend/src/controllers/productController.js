@@ -1,9 +1,5 @@
 // ============================================================================
 // src/controllers/productController.js
-//
-// Read-only endpoints for browsing the product catalog, the search
-// endpoint that powers the search bar in the Navbar on the frontend, and
-// the admin-only endpoints used by the "Add / Edit Product" pages.
 // ============================================================================
 
 const asyncHandler = require('../utils/asyncHandler');
@@ -14,33 +10,32 @@ const { REGEX, isValid } = require('../utils/regexPatterns');
 /**
  * GET /api/products
  * Supports optional query params: ?category=Figures&sort=price_asc&page=1&limit=12
- * Returns the catalog with pagination metadata when page/limit are specified.
+ * Sorting runs at the database level BEFORE pagination so multi-page sorts are accurate.
  */
 const getProducts = asyncHandler(async (req, res) => {
   const { category, sort, page, limit } = req.query;
 
-  const pageNum = page ? parseInt(page, 10) : undefined;
-  const limitNum = limit ? parseInt(limit, 10) : undefined;
+  const pageNum = page ? Math.max(1, parseInt(page, 10) || 1) : undefined;
+  const limitNum = limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 12)) : undefined;
 
   let products = [];
   let total = 0;
 
   if (pageNum && limitNum) {
     const result = category
-      ? await productRepository.findByCategory(category, { page: pageNum, limit: limitNum })
-      : await productRepository.findAll({ page: pageNum, limit: limitNum });
+      ? await productRepository.findByCategory(category, { page: pageNum, limit: limitNum, sort })
+      : await productRepository.findAll({ page: pageNum, limit: limitNum, sort });
 
     products = result.products;
     total = result.total;
   } else {
     products = category
-      ? await productRepository.findByCategory(category)
-      : await productRepository.findAll();
+      ? await productRepository.findByCategory(category, { sort })
+      : await productRepository.findAll({ sort });
     total = products.length;
   }
 
-  products = sortProducts(products, sort);
-  const totalPages = limitNum ? Math.ceil(total / limitNum) : 1;
+  const totalPages = limitNum ? Math.max(1, Math.ceil(total / limitNum)) : 1;
 
   res.json({
     success: true,
@@ -54,16 +49,10 @@ const getProducts = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * GET /api/products/search?q=denji
- * This is the endpoint the Navbar search bar calls. We validate the query
- * text against SAFE_SEARCH_TEXT first (rejects anything containing weird
- * control characters), then delegate the actual matching to the repository.
- */
+/** GET /api/products/search?q=denji */
 const searchProducts = asyncHandler(async (req, res) => {
   const query = (req.query.q || '').trim();
 
-  // An empty search just returns everything, capped to a reasonable amount
   if (!query) {
     return res.json({ success: true, data: { products: [], count: 0 } });
   }
@@ -76,28 +65,19 @@ const searchProducts = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { products: results, count: results.length, query } });
 });
 
-/**
- * GET /api/products/categories
- * Returns the distinct list of categories, used to build filter menus.
- */
+/** GET /api/products/categories */
 const getCategories = asyncHandler(async (req, res) => {
   const categories = await productRepository.findCategories();
   res.json({ success: true, data: { categories } });
 });
 
-/**
- * GET /api/products/trending-anime
- * Returns distinct anime series along with the primary image from their
- * most recently updated product. Powers the dynamic Trending Anime hub.
- */
+/** GET /api/products/trending-anime */
 const getTrendingAnime = asyncHandler(async (req, res) => {
   const animeCategories = await productRepository.findTrendingAnimeWithImages();
   res.json({ success: true, data: { animeCategories } });
 });
 
-/**
- * GET /api/products/:id
- */
+/** GET /api/products/:id */
 const getProductById = asyncHandler(async (req, res) => {
   const product = await productRepository.findById(req.params.id);
   if (!product) {
@@ -106,31 +86,6 @@ const getProductById = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { product } });
 });
 
-/** Small helper to apply the "?sort=" query param. */
-function sortProducts(products, sort) {
-  const sorted = Array.isArray(products) ? [...products] : [];
-  switch (sort) {
-    case 'price_asc':
-      return sorted.sort((a, b) => Number(a.price) - Number(b.price));
-    case 'price_desc':
-      return sorted.sort((a, b) => Number(b.price) - Number(a.price));
-    case 'rating':
-      return sorted.sort((a, b) => Number(b.rating) - Number(a.rating));
-    case 'newest':
-      return sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    default:
-      return sorted;
-  }
-}
-
-// ----------------------------------------------------------------------------
-// ADMIN-ONLY endpoints below
-// ----------------------------------------------------------------------------
-
-/**
- * Turns the raw admin-form request body into the clean shape
- * productRepository.create/update expect.
- */
 function normalizeProductPayload(body = {}) {
   const toNumberOrNull = (value) =>
     value === undefined || value === null || value === '' ? null : Number(value);
@@ -141,13 +96,13 @@ function normalizeProductPayload(body = {}) {
     category: body.category ? String(body.category).trim() : '',
     price: Number(body.price) || 0,
     originalPrice: toNumberOrNull(body.originalPrice),
-    rating: body.rating === undefined || body.rating === null || body.rating === '' ? 0 : Number(body.rating),
+    rating: body.rating === undefined || body.rating === null || body.rating === '' ? 0 : Math.min(5, Math.max(0, Number(body.rating))),
     reviewCount:
       body.reviewCount === undefined || body.reviewCount === null || body.reviewCount === ''
         ? 0
-        : parseInt(body.reviewCount, 10),
+        : Math.max(0, parseInt(body.reviewCount, 10) || 0),
     tag: body.tag ? String(body.tag).trim() : null,
-    stock: parseInt(body.stock, 10) || 0,
+    stock: Math.max(0, parseInt(body.stock, 10) || 0),
     description: body.description ? String(body.description).trim() : '',
     specs: body.specs && typeof body.specs === 'object' && !Array.isArray(body.specs) ? body.specs : {},
     images: Array.isArray(body.images) ? body.images.map((url) => String(url).trim()).filter(Boolean) : [],
@@ -160,19 +115,14 @@ function normalizeProductPayload(body = {}) {
   };
 }
 
-/**
- * POST /api/products (admin only)
- * Creates a new catalog product.
- */
+/** POST /api/products (admin only) */
 const createProduct = asyncHandler(async (req, res) => {
   const payload = normalizeProductPayload(req.body);
   const product = await productRepository.create(payload);
   res.status(201).json({ success: true, message: 'Product created.', data: { product } });
 });
 
-/**
- * PUT /api/products/:id (admin only)
- */
+/** PUT /api/products/:id (admin only) */
 const updateProduct = asyncHandler(async (req, res) => {
   const existing = await productRepository.findById(req.params.id);
   if (!existing) {
@@ -184,9 +134,7 @@ const updateProduct = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Product updated.', data: { product } });
 });
 
-/**
- * DELETE /api/products/:id (admin only)
- */
+/** DELETE /api/products/:id (admin only) */
 const deleteProduct = asyncHandler(async (req, res) => {
   const existing = await productRepository.findById(req.params.id);
   if (!existing) {

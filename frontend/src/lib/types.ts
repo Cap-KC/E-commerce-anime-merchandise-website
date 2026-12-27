@@ -1,9 +1,5 @@
 // ============================================================================
 // src/lib/types.ts
-//
-// TypeScript types describing the shape of the data our backend sends.
-// Keeping these in one file means every component agrees on what a
-// "Product" or "User" looks like.
 // ============================================================================
 
 export interface User {
@@ -20,7 +16,9 @@ export interface ShippingAddress {
   id?: string;
   fullName: string;
   line1: string;
+  line2?: string;
   city: string;
+  state?: string;
   postalCode: string;
   country: string;
   phone: string;
@@ -49,6 +47,7 @@ export interface CartItem {
   name: string;
   image: string;
   price: number;
+  stock?: number;
   scale: string | null;
   quantity: number;
   lineTotal: number;
@@ -60,17 +59,40 @@ export interface Cart {
   itemCount: number;
 }
 
+export type PaymentMethod = "stripe" | "paypal" | "cod";
+
+export interface OrderCustomer {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
 export interface Order {
   id: string;
   userId: string;
+  customer?: OrderCustomer;
   items: CartItem[];
   shippingAddress: ShippingAddress;
   subtotal: number;
   shipping: number;
   tax: number;
   total: number;
-  paymentMethod: "stripe" | "paypal";
+  paymentMethod: PaymentMethod;
   paymentStatus: "pending" | "paid" | "failed" | "refunded";
   orderStatus: "processing" | "shipped" | "delivered" | "cancelled";
+  paymentIntentId?: string | null;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PaymentConfig {
+  stripeEnabled: boolean;
+  paypalEnabled: boolean;
+  codEnabled: boolean;
+  codFee: number;
+  codMaxAmount: number;
+  freeShippingThreshold: number;
+  flatShippingRate: number;
+  taxRate: number;
 }

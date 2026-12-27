@@ -1,148 +1,131 @@
 // ============================================================================
 // src/controllers/paymentController.js
 //
-// Handles turning an Order into an actual charge.
-//
-// STRIPE covers credit/debit cards, Apple Pay, Google Pay, AND "Buy Now,
-// Pay Later" options like Klarna and Affirm - all through one API called
-// "PaymentIntents". We don't have to write separate code for each payment
-// method: Stripe automatically shows the customer whichever methods are
-// eligible for the order amount/currency (Klarna/Affirm typically appear
-// for larger purchases like $200+ scale figures, which is exactly what
-// this store sells).
-//
-// PAYPAL is handled separately using PayPal's own "Orders" API, since
-// PayPal is not one of the payment methods inside Stripe.
+// Production-safe payment handlers for Stripe, PayPal, and store checkout
+// configuration (including Cash on Delivery availability & fees).
+// All mock / unverified payment bypass endpoints have been removed.
 // ============================================================================
 
 const asyncHandler = require('../utils/asyncHandler');
 const ApiError = require('../utils/ApiError');
 const stripe = require('../config/stripeClient');
 const paypalClient = require('../config/paypalClient');
-const { STRIPE_WEBHOOK_SECRET } = require('../config/env');
+const productRepository = require('../repositories/productRepository');
 const orderRepository = require('../repositories/orderRepository');
+const {
+  STRIPE_ENABLED,
+  STRIPE_WEBHOOK_SECRET,
+  PAYPAL_ENABLED,
+  COD_ENABLED,
+  COD_FEE,
+  COD_MAX_AMOUNT,
+  FREE_SHIPPING_THRESHOLD,
+  FLAT_SHIPPING_RATE,
+  TAX_RATE,
+} = require('../config/env');
+
+/** Re-verifies stock before initiating or capturing an online payment. */
+async function assertOrderStockAvailable(order) {
+  const totalsByProduct = new Map();
+  for (const item of order.items) {
+    if (!item.productId) continue;
+    const prev = totalsByProduct.get(item.productId) || { name: item.name, quantity: 0 };
+    totalsByProduct.set(item.productId, { name: item.name, quantity: prev.quantity + item.quantity });
+  }
+
+  for (const [productId, { name, quantity }] of totalsByProduct.entries()) {
+    const product = await productRepository.findById(productId);
+    if (!product || product.stock < quantity) {
+      throw new ApiError(409, `"${name}" no longer has enough stock available.`);
+    }
+  }
+}
 
 /**
- * POST /api/payments/charge
- * Body: { orderId, cardNumber, expiry, cvc, amount, method }
- *
- * Local Sandbox Endpoint: Processes a simulated mock payment for testing
- * checkout without needing external payment provider keys.
+ * GET /api/payments/config
+ * Public endpoint telling the frontend which payment gateways and shipping/COD
+ * rules are currently active on this server.
  */
-const chargeMockPayment = asyncHandler(async (req, res) => {
-  const { orderId, cardNumber } = req.body;
-
-  if (!orderId) {
-    throw new ApiError(400, 'Order ID is required.');
-  }
-
-  const order = await orderRepository.findById(orderId);
-  if (!order) {
-    throw new ApiError(404, 'Order not found.');
-  }
-
-  // Security check: ensure order belongs to logged-in user
-  if (order.userId !== req.user.id) {
-    throw new ApiError(403, 'This is not your order.');
-  }
-
-  if (order.paymentStatus === 'paid') {
-    throw new ApiError(400, 'This order has already been paid.');
-  }
-
-  // Simulate card decline if card number ends in '0000'
-  const sanitizedCard = cardNumber ? String(cardNumber).replace(/\s+/g, '') : '';
-  if (sanitizedCard.endsWith('0000')) {
-    throw new ApiError(400, 'Your card was declined. Use a different card number to test.');
-  }
-
-  // Generate simulated transaction ID
-  const transactionId = `txn_mock_${Math.random().toString(36).substring(2, 10)}`;
-
-  // Mark order as paid in the database repository
-  await orderRepository.update(order.id, {
-    paymentStatus: 'paid',
-    paymentIntentId: transactionId,
-  });
-
+const getPaymentConfig = asyncHandler(async (req, res) => {
   res.json({
     success: true,
-    transactionId,
-    message: 'Mock payment processed successfully.',
+    data: {
+      stripeEnabled: STRIPE_ENABLED,
+      paypalEnabled: PAYPAL_ENABLED,
+      codEnabled: COD_ENABLED,
+      codFee: COD_FEE,
+      codMaxAmount: COD_MAX_AMOUNT,
+      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
+      flatShippingRate: FLAT_SHIPPING_RATE,
+      taxRate: TAX_RATE,
+    },
   });
 });
 
 /**
  * POST /api/payments/stripe/create-payment-intent
  * Body: { orderId }
- *
- * Creates a Stripe "PaymentIntent" for the order's total. The frontend
- * takes the returned "clientSecret" and hands it to Stripe.js, which
- * securely collects the customer's card/Apple Pay/Klarna/Affirm details
- * WITHOUT that sensitive data ever passing through our own server.
  */
 const createStripePaymentIntent = asyncHandler(async (req, res) => {
+  if (!stripe || !STRIPE_ENABLED) {
+    throw new ApiError(503, 'Stripe payments are not configured on this server.');
+  }
+
   const { orderId } = req.body;
+  if (!orderId) throw new ApiError(400, 'orderId is required.');
 
   const order = await orderRepository.findById(orderId);
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
+  if (order.paymentMethod !== 'stripe') throw new ApiError(400, 'This order was not created for Stripe payment.');
   if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
+  if (order.orderStatus === 'cancelled') throw new ApiError(400, 'This order has been cancelled.');
 
-  // Stripe wants amounts in the smallest currency unit (cents for USD),
-  // never as a decimal dollar amount.
+  await assertOrderStockAvailable(order);
+
   const amountInCents = Math.round(order.total * 100);
+  if (amountInCents < 50) {
+    throw new ApiError(400, 'Order total is below Stripe minimum charge ($0.50).');
+  }
 
   const paymentIntent = await stripe.paymentIntents.create({
     amount: amountInCents,
     currency: 'usd',
-    // "automatic_payment_methods" tells Stripe to figure out - based on the
-    // amount, currency, and what you've turned on in your Stripe Dashboard
-    // (Settings > Payment methods) - which methods to offer. This is what
-    // surfaces Apple Pay, Google Pay, Klarna, and Affirm automatically,
-    // without us hard-coding a list here.
     automatic_payment_methods: { enabled: true },
     metadata: {
-      // Storing our own order id lets the webhook below look the order
-      // back up once payment succeeds.
       orderId: order.id,
       userId: order.userId,
     },
   });
 
-  // Remember the PaymentIntent id on the order so we can cross-check it later.
   await orderRepository.update(order.id, { paymentIntentId: paymentIntent.id });
 
   res.json({
     success: true,
     data: {
       clientSecret: paymentIntent.client_secret,
-      publishableKeyNote: 'Use your Stripe PUBLISHABLE key (not the secret key) on the frontend.',
     },
   });
 });
 
 /**
  * POST /api/payments/stripe/webhook
- *
- * Stripe calls this URL directly (not the browser) once a payment
- * succeeds or fails. This is the SAFEST way to confirm payment - the
- * frontend simply telling us "hey, it worked!" could be faked, but a
- * webhook request signed with our STRIPE_WEBHOOK_SECRET cannot be.
- *
- * NOTE: this route must receive the RAW request body (not JSON-parsed) so
- * Stripe's signature check works - see the app.use(express.raw(...)) line
- * for this specific route in src/app.js.
+ * Cryptographically verified Stripe webhook handler.
  */
 const stripeWebhook = asyncHandler(async (req, res) => {
+  if (!stripe || !STRIPE_WEBHOOK_SECRET || STRIPE_WEBHOOK_SECRET.includes('your_')) {
+    throw new ApiError(500, 'Stripe webhook is not configured.');
+  }
+
   const signature = req.headers['stripe-signature'];
+  if (!signature) {
+    throw new ApiError(400, 'Missing stripe-signature header.');
+  }
 
   let event;
   try {
     event = stripe.webhooks.constructEvent(req.body, signature, STRIPE_WEBHOOK_SECRET);
   } catch (err) {
-    // If the signature doesn't match, this request did NOT genuinely come
-    // from Stripe - reject it immediately.
     throw new ApiError(400, `Webhook signature verification failed: ${err.message}`);
   }
 
@@ -150,7 +133,13 @@ const stripeWebhook = asyncHandler(async (req, res) => {
     const paymentIntent = event.data.object;
     const orderId = paymentIntent.metadata?.orderId;
     if (orderId) {
-      await orderRepository.update(orderId, { paymentStatus: 'paid' });
+      const order = await orderRepository.findById(orderId);
+      const expectedCents = order ? Math.round(order.total * 100) : 0;
+      if (order && paymentIntent.amount_received >= expectedCents) {
+        await orderRepository.confirmPayment(orderId, { paymentIntentId: paymentIntent.id });
+      } else {
+        console.error(`[StripeWebhook] Amount mismatch or missing order for ${orderId}`);
+      }
     }
   }
 
@@ -162,40 +151,58 @@ const stripeWebhook = asyncHandler(async (req, res) => {
     }
   }
 
-  // Stripe just wants a 200 response to know we received the event.
+  if (event.type === 'charge.refunded') {
+    const charge = event.data.object;
+    const orderId = charge.metadata?.orderId;
+    if (orderId) {
+      await orderRepository.updateStatus(orderId, { paymentStatus: 'refunded' });
+    }
+  }
+
   res.json({ received: true });
 });
 
 /**
  * GET /api/payments/stripe/status/:orderId
- * A simple fallback the frontend can poll right after Stripe.js confirms
- * payment client-side, in case the webhook hasn't arrived yet (webhooks
- * are usually near-instant, but this keeps the UI responsive either way).
  */
 const getPaymentStatus = asyncHandler(async (req, res) => {
   const order = await orderRepository.findById(req.params.orderId);
   if (!order) throw new ApiError(404, 'Order not found.');
-  if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
+  if (order.userId !== req.user.id && req.user.role !== 'admin') {
+    throw new ApiError(403, 'This is not your order.');
+  }
 
-  res.json({ success: true, data: { paymentStatus: order.paymentStatus, orderStatus: order.orderStatus } });
+  res.json({
+    success: true,
+    data: {
+      paymentStatus: order.paymentStatus,
+      orderStatus: order.orderStatus,
+    },
+  });
 });
 
 /**
  * POST /api/payments/paypal/create-order
  * Body: { orderId }
- * Creates the matching PayPal order so the frontend can render the PayPal
- * approval buttons.
  */
 const createPaypalOrder = asyncHandler(async (req, res) => {
+  if (!PAYPAL_ENABLED) {
+    throw new ApiError(503, 'PayPal payments are not configured on this server.');
+  }
+
   const { orderId } = req.body;
+  if (!orderId) throw new ApiError(400, 'orderId is required.');
 
   const order = await orderRepository.findById(orderId);
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
+  if (order.paymentMethod !== 'paypal') throw new ApiError(400, 'This order was not created for PayPal payment.');
   if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
+  if (order.orderStatus === 'cancelled') throw new ApiError(400, 'This order has been cancelled.');
+
+  await assertOrderStockAvailable(order);
 
   const paypalOrder = await paypalClient.createOrder(order.total, order.id);
-
   await orderRepository.update(order.id, { paymentIntentId: paypalOrder.id });
 
   res.json({ success: true, data: { paypalOrderId: paypalOrder.id } });
@@ -204,30 +211,58 @@ const createPaypalOrder = asyncHandler(async (req, res) => {
 /**
  * POST /api/payments/paypal/capture-order
  * Body: { orderId, paypalOrderId }
- * Called after the customer approves the payment in the PayPal popup -
- * this actually finalizes ("captures") the charge.
+ * Strictly verifies paypalOrderId belongs to this order and captured amount matches.
  */
 const capturePaypalOrder = asyncHandler(async (req, res) => {
+  if (!PAYPAL_ENABLED) {
+    throw new ApiError(503, 'PayPal payments are not configured on this server.');
+  }
+
   const { orderId, paypalOrderId } = req.body;
+  if (!orderId || !paypalOrderId) {
+    throw new ApiError(400, 'orderId and paypalOrderId are required.');
+  }
 
   const order = await orderRepository.findById(orderId);
   if (!order) throw new ApiError(404, 'Order not found.');
   if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
-
-  const captureResult = await paypalClient.captureOrder(paypalOrderId);
-
-  const succeeded = captureResult.status === 'COMPLETED';
-  await orderRepository.update(order.id, { paymentStatus: succeeded ? 'paid' : 'failed' });
-
-  if (!succeeded) {
-    throw new ApiError(402, 'PayPal payment was not completed.');
+  if (order.paymentMethod !== 'paypal') throw new ApiError(400, 'This order was not created for PayPal payment.');
+  if (order.paymentStatus === 'paid') {
+    return res.json({ success: true, message: 'Order already paid.', data: { order } });
   }
 
-  res.json({ success: true, message: 'Payment captured successfully.', data: { order: await orderRepository.findById(order.id) } });
+  // Critical integrity check: prevent substituting a cheaper PayPal order ID
+  if (!order.paymentIntentId || order.paymentIntentId !== paypalOrderId) {
+    throw new ApiError(400, 'PayPal order ID does not match this order.');
+  }
+
+  await assertOrderStockAvailable(order);
+
+  const captureResult = await paypalClient.captureOrder(paypalOrderId);
+  const captureUnit = captureResult?.purchase_units?.[0];
+  const capture = captureUnit?.payments?.captures?.[0];
+  const capturedValue = capture?.amount?.value ? Number(capture.amount.value) : null;
+  const succeeded =
+    captureResult.status === 'COMPLETED' &&
+    capturedValue !== null &&
+    Math.abs(capturedValue - order.total) < 0.01;
+
+  if (!succeeded) {
+    await orderRepository.update(order.id, { paymentStatus: 'failed' });
+    throw new ApiError(402, 'PayPal payment could not be verified or completed.');
+  }
+
+  const confirmedOrder = await orderRepository.confirmPayment(order.id, { paymentIntentId: paypalOrderId });
+
+  res.json({
+    success: true,
+    message: 'Payment captured successfully.',
+    data: { order: confirmedOrder },
+  });
 });
 
 module.exports = {
-  chargeMockPayment,
+  getPaymentConfig,
   createStripePaymentIntent,
   stripeWebhook,
   getPaymentStatus,

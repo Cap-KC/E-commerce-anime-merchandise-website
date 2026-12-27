@@ -6,7 +6,7 @@ import { Star, Plus, Clock, ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import type { Product } from "../../lib/types";
 import { useCart } from "../../context/CartContext";
 import { useAuth } from "../../context/AuthContext";
@@ -48,6 +48,23 @@ export function HomePage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [animeCategories, setAnimeCategories] = useState<AnimeCategory[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [countdown, setCountdown] = useState("");
+
+  useEffect(() => {
+    function formatRemaining() {
+      const now = new Date();
+      const nextMidnight = new Date(now);
+      nextMidnight.setHours(24, 0, 0, 0);
+      const diffSec = Math.max(0, Math.floor((nextMidnight.getTime() - now.getTime()) / 1000));
+      const h = String(Math.floor(diffSec / 3600)).padStart(2, "0");
+      const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, "0");
+      const s = String(diffSec % 60).padStart(2, "0");
+      return `${h}:${m}:${s}`;
+    }
+    setCountdown(formatRemaining());
+    const interval = setInterval(() => setCountdown(formatRemaining()), 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     // Fetch top-rated featured products
@@ -76,19 +93,23 @@ export function HomePage() {
       });
   }, []);
 
-  async function handleAddToCart(event: React.MouseEvent, productId: string) {
+  async function handleAddToCart(event: React.MouseEvent, product: Product) {
     event.preventDefault();
     event.stopPropagation();
 
+    if (product.stock <= 0) {
+      toast.error("This product is currently out of stock.");
+      return;
+    }
     if (!user) {
       toast.info("Please log in to add items to your cart.");
       return;
     }
     try {
-      await addToCart(productId, 1);
+      await addToCart(product.id, 1, product.scaleOptions?.[0]);
       toast.success("Added to cart!");
-    } catch {
-      toast.error("Could not add to cart. Please try again.");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not add to cart. Please try again.");
     }
   }
 
@@ -123,8 +144,8 @@ export function HomePage() {
             <div className="flex items-center gap-3 bg-[#1F2833]/80 backdrop-blur-md px-6 py-4 rounded-lg border border-[#FF6B35]/30 inline-flex">
               <Clock className="w-6 h-6 text-[#FF6B35]" />
               <div>
-                <p className="text-sm text-[#C5C6C7]">Limited Edition Drop Ends In</p>
-                <p className="text-2xl font-bold text-white">23:45:12</p>
+                <p className="text-sm text-[#C5C6C7]">Daily Drop Ends In</p>
+                <p className="text-2xl font-bold text-white font-mono">{countdown || "23:59:59"}</p>
               </div>
             </div>
           </div>
@@ -215,18 +236,24 @@ export function HomePage() {
                   alt={product.name}
                   className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                 />
-                {product.tag && (
+                {product.stock === 0 ? (
+                  <div className="absolute top-4 left-4 bg-red-600 text-white px-3 py-1 rounded-full text-sm">
+                    Out of Stock
+                  </div>
+                ) : product.tag ? (
                   <div className="absolute top-4 left-4 bg-[#FF6B35] text-white px-3 py-1 rounded-full text-sm">
                     {product.tag}
                   </div>
+                ) : null}
+                {product.stock > 0 && (
+                  <button
+                    onClick={(e) => handleAddToCart(e, product)}
+                    className="absolute bottom-4 right-4 bg-[#FF6B35] p-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-[#FF8555] shadow-lg"
+                    aria-label="Add to cart"
+                  >
+                    <Plus className="w-5 h-5 text-white" />
+                  </button>
                 )}
-                <button
-                  onClick={(e) => handleAddToCart(e, product.id)}
-                  className="absolute bottom-4 right-4 bg-[#FF6B35] p-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-[#FF8555] shadow-lg"
-                  aria-label="Add to cart"
-                >
-                  <Plus className="w-5 h-5 text-white" />
-                </button>
               </div>
               <div className="p-4">
                 <h3 className="font-bold text-white mb-2 group-hover:text-[#FF6B35] transition-colors line-clamp-2">
@@ -266,7 +293,7 @@ export function HomePage() {
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
             {communityImages.map((image, i) => (
-              <div key={i} className="relative aspect-square rounded-xl overflow-hidden group cursor-pointer">
+              <Link key={i} to="/products" className="relative aspect-square rounded-xl overflow-hidden group block">
                 <img
                   src={image}
                   alt={`Community ${i + 1}`}
@@ -275,7 +302,7 @@ export function HomePage() {
                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <span className="bg-white text-[#0B0C10] px-6 py-3 rounded-lg font-bold">Shop the Look</span>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
           <div className="text-center">

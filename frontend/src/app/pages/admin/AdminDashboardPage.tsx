@@ -1,9 +1,11 @@
 // ============================================================================
 // src/app/pages/admin/AdminDashboardPage.tsx
 //
-// The main admin screen: a few at-a-glance stats about the catalog, plus a
-// searchable/filterable table of every product with Edit/Delete actions
-// and a button to add a brand new one.
+// Full admin console with two tabs:
+//   1. Products: catalog stats, search/filters, Add/Edit/Delete products
+//   2. Orders: view all customer orders (COD, Stripe, PayPal), update
+//      fulfillment status (auto-restocks on cancel), and mark COD payments
+//      as collected/paid upon delivery.
 // ============================================================================
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -11,7 +13,9 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  Banknote,
   Boxes,
+  ClipboardList,
   Layers,
   Package,
   PackageX,
@@ -21,31 +25,54 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
-import type { Product } from "../../../lib/types";
+import type { Order, Product } from "../../../lib/types";
 import { ImageWithFallback } from "../../components/figma/ImageWithFallback";
 
 const LOW_STOCK_THRESHOLD = 10;
 
+const ORDER_STATUSES: Order["orderStatus"][] = ["processing", "shipped", "delivered", "cancelled"];
+const PAYMENT_STATUSES: Order["paymentStatus"][] = ["pending", "paid", "failed", "refunded"];
+
 export function AdminDashboardPage() {
+  const [activeTab, setActiveTab] = useState<"products" | "orders">("products");
+
+  // --- Products state ---
   const [products, setProducts] = useState<Product[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "out">("all");
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // --- Orders state ---
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [isLoadingOrders, setIsLoadingOrders] = useState(true);
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>("all");
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
   useEffect(() => {
     loadProducts();
+    loadOrders();
   }, []);
 
   function loadProducts() {
-    setIsLoading(true);
+    setIsLoadingProducts(true);
     api
       .get<{ products: Product[] }>("/products")
       .then((data) => setProducts(data.products))
-      .catch(() => toast.error("Could not load products. Is the backend running?"))
-      .finally(() => setIsLoading(false));
+      .catch(() => toast.error("Could not load products."))
+      .finally(() => setIsLoadingProducts(false));
+  }
+
+  function loadOrders() {
+    setIsLoadingOrders(true);
+    api
+      .get<{ orders: Order[] }>("/orders/admin/all")
+      .then((data) => setOrders(data.orders))
+      .catch(() => toast.error("Could not load orders."))
+      .finally(() => setIsLoadingOrders(false));
   }
 
   const categories = useMemo(
@@ -57,10 +84,11 @@ export function AdminDashboardPage() {
     const totalStock = products.reduce((sum, p) => sum + p.stock, 0);
     const lowStock = products.filter((p) => p.stock > 0 && p.stock < LOW_STOCK_THRESHOLD).length;
     const outOfStock = products.filter((p) => p.stock === 0).length;
-    return { totalProducts: products.length, totalStock, lowStock, outOfStock };
-  }, [products]);
+    const pendingCodOrders = orders.filter((o) => o.paymentMethod === "cod" && o.paymentStatus === "pending" && o.orderStatus !== "cancelled").length;
+    return { totalProducts: products.length, totalStock, lowStock, outOfStock, totalOrders: orders.length, pendingCodOrders };
+  }, [products, orders]);
 
-  const filtered = useMemo(() => {
+  const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       const matchesSearch =
         !search.trim() ||
@@ -74,6 +102,14 @@ export function AdminDashboardPage() {
       return matchesSearch && matchesCategory && matchesStock;
     });
   }, [products, search, categoryFilter, stockFilter]);
+
+  const filteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      const matchesStatus = orderStatusFilter === "all" || o.orderStatus === orderStatusFilter;
+      const matchesMethod = paymentMethodFilter === "all" || o.paymentMethod === paymentMethodFilter;
+      return matchesStatus && matchesMethod;
+    });
+  }, [orders, orderStatusFilter, paymentMethodFilter]);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -90,6 +126,22 @@ export function AdminDashboardPage() {
     }
   }
 
+  async function handleUpdateOrder(orderId: string, updates: { orderStatus?: Order["orderStatus"]; paymentStatus?: Order["paymentStatus"] }) {
+    setUpdatingOrderId(orderId);
+    try {
+      const data = await api.put<{ order: Order }>(`/orders/${orderId}/status`, updates);
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? data.order : o)));
+      if (updates.orderStatus === "cancelled") {
+        loadProducts(); // Refresh catalog stock counts after restock
+      }
+      toast.success("Order updated.");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not update order.");
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  }
+
   return (
     <div className="bg-[#0B0C10] min-h-screen px-6 py-10">
       <div className="max-w-[1400px] mx-auto">
@@ -97,7 +149,7 @@ export function AdminDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
           <div>
             <h1 className="text-3xl font-bold text-white">Admin Dashboard</h1>
-            <p className="text-[#C5C6C7] mt-1">Manage your product catalog.</p>
+            <p className="text-[#C5C6C7] mt-1">Manage your product catalog and fulfill customer orders.</p>
           </div>
           <Link
             to="/admin/products/new"
@@ -108,147 +160,300 @@ export function AdminDashboardPage() {
         </div>
 
         {/* Stat cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <StatCard icon={<Layers className="w-5 h-5" />} label="Total Products" value={stats.totalProducts} />
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
+          <StatCard icon={<Layers className="w-5 h-5" />} label="Products" value={stats.totalProducts} />
           <StatCard icon={<Boxes className="w-5 h-5" />} label="Units In Stock" value={stats.totalStock} />
-          <StatCard
-            icon={<AlertTriangle className="w-5 h-5" />}
-            label="Low Stock"
-            value={stats.lowStock}
-            accent="text-yellow-400"
-          />
-          <StatCard
-            icon={<PackageX className="w-5 h-5" />}
-            label="Out Of Stock"
-            value={stats.outOfStock}
-            accent="text-red-400"
-          />
+          <StatCard icon={<AlertTriangle className="w-5 h-5" />} label="Low Stock" value={stats.lowStock} accent="text-yellow-400" />
+          <StatCard icon={<PackageX className="w-5 h-5" />} label="Out Of Stock" value={stats.outOfStock} accent="text-red-400" />
+          <StatCard icon={<ClipboardList className="w-5 h-5" />} label="Total Orders" value={stats.totalOrders} accent="text-blue-400" />
+          <StatCard icon={<Banknote className="w-5 h-5" />} label="Pending COD" value={stats.pendingCodOrders} accent="text-emerald-400" />
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-6">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C5C6C7]" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name or series..."
-              className="w-full bg-[#1F2833] border border-white/10 rounded-lg py-2.5 pl-10 pr-4 text-white placeholder:text-[#C5C6C7] focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
-            />
-          </div>
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+        {/* Tab switcher */}
+        <div className="flex gap-2 border-b border-white/10 mb-6">
+          <button
+            onClick={() => setActiveTab("products")}
+            className={`px-5 py-3 font-semibold text-sm border-b-2 transition-colors ${
+              activeTab === "products"
+                ? "border-[#FF6B35] text-white"
+                : "border-transparent text-[#C5C6C7] hover:text-white"
+            }`}
           >
-            <option value="all">All Categories</option>
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-          <select
-            value={stockFilter}
-            onChange={(e) => setStockFilter(e.target.value as "all" | "low" | "out")}
-            className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+            Products ({products.length})
+          </button>
+          <button
+            onClick={() => setActiveTab("orders")}
+            className={`px-5 py-3 font-semibold text-sm border-b-2 transition-colors ${
+              activeTab === "orders"
+                ? "border-[#FF6B35] text-white"
+                : "border-transparent text-[#C5C6C7] hover:text-white"
+            }`}
           >
-            <option value="all">All Stock Levels</option>
-            <option value="low">Low Stock</option>
-            <option value="out">Out Of Stock</option>
-          </select>
+            Orders ({orders.length})
+          </button>
         </div>
 
-        {/* Table */}
-        <div className="bg-[#1F2833] border border-white/10 rounded-xl overflow-hidden">
-          {isLoading ? (
-            <p className="text-[#C5C6C7] text-center py-16">Loading products...</p>
-          ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center text-center py-16">
-              <Package className="w-12 h-12 text-[#C5C6C7] mb-3" />
-              <p className="text-[#C5C6C7]">
-                {products.length === 0 ? "No products yet. Add your first one!" : "No products match your filters."}
-              </p>
+        {activeTab === "products" && (
+          <>
+            {/* Product filters */}
+            <div className="flex flex-col sm:flex-row gap-3 mb-6">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C5C6C7]" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by name or series..."
+                  className="w-full bg-[#1F2833] border border-white/10 rounded-lg py-2.5 pl-10 pr-4 text-white placeholder:text-[#C5C6C7] focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+                />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+              >
+                <option value="all">All Categories</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value as "all" | "low" | "out")}
+                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+              >
+                <option value="all">All Stock Levels</option>
+                <option value="low">Low Stock</option>
+                <option value="out">Out Of Stock</option>
+              </select>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-white/10 text-sm text-[#C5C6C7]">
-                    <th className="px-5 py-3 font-medium">Product</th>
-                    <th className="px-5 py-3 font-medium">Category</th>
-                    <th className="px-5 py-3 font-medium">Price</th>
-                    <th className="px-5 py-3 font-medium">Stock</th>
-                    <th className="px-5 py-3 font-medium">Rating</th>
-                    <th className="px-5 py-3 font-medium text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((product) => (
-                    <tr key={product.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-3">
-                          <ImageWithFallback
-                            src={product.images[0]}
-                            alt={product.name}
-                            className="w-12 h-14 object-cover rounded-md shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-white text-sm truncate max-w-[260px]">{product.name}</p>
-                            <p className="text-[#C5C6C7] text-xs">{product.series}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3 text-[#C5C6C7] text-sm whitespace-nowrap">{product.category}</td>
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <span className="text-white font-medium">${product.price.toFixed(2)}</span>
-                        {product.originalPrice && (
-                          <span className="text-[#C5C6C7] text-xs line-through ml-2">
-                            ${product.originalPrice.toFixed(2)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <span
-                          className={`text-sm font-medium ${
-                            product.stock === 0
-                              ? "text-red-400"
-                              : product.stock < LOW_STOCK_THRESHOLD
-                              ? "text-yellow-400"
-                              : "text-green-400"
-                          }`}
-                        >
-                          {product.stock === 0 ? "Out of stock" : `${product.stock} units`}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3 text-[#C5C6C7] text-sm whitespace-nowrap">
-                        {product.rating.toFixed(1)} ★ ({product.reviewCount})
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center justify-end gap-2">
-                          <Link
-                            to={`/admin/products/${product.id}/edit`}
-                            className="p-2 rounded-lg hover:bg-white/10 text-[#C5C6C7] hover:text-white transition-colors"
-                            title="Edit"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </Link>
-                          <button
-                            onClick={() => setDeleteTarget(product)}
-                            className="p-2 rounded-lg hover:bg-red-500/10 text-[#C5C6C7] hover:text-red-400 transition-colors"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+            {/* Products Table */}
+            <div className="bg-[#1F2833] border border-white/10 rounded-xl overflow-hidden">
+              {isLoadingProducts ? (
+                <p className="text-[#C5C6C7] text-center py-16">Loading products...</p>
+              ) : filteredProducts.length === 0 ? (
+                <div className="flex flex-col items-center text-center py-16">
+                  <Package className="w-12 h-12 text-[#C5C6C7] mb-3" />
+                  <p className="text-[#C5C6C7]">
+                    {products.length === 0 ? "No products yet. Add your first one!" : "No products match your filters."}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr className="border-b border-white/10 text-sm text-[#C5C6C7]">
+                        <th className="px-5 py-3 font-medium">Product</th>
+                        <th className="px-5 py-3 font-medium">Category</th>
+                        <th className="px-5 py-3 font-medium">Price</th>
+                        <th className="px-5 py-3 font-medium">Stock</th>
+                        <th className="px-5 py-3 font-medium">Rating</th>
+                        <th className="px-5 py-3 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredProducts.map((product) => (
+                        <tr key={product.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
+                          <td className="px-5 py-3">
+                            <div className="flex items-center gap-3">
+                              <ImageWithFallback
+                                src={product.images[0]}
+                                alt={product.name}
+                                className="w-12 h-14 object-cover rounded-md shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-white text-sm truncate max-w-[260px]">{product.name}</p>
+                                <p className="text-[#C5C6C7] text-xs">{product.series}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-5 py-3 text-[#C5C6C7] text-sm whitespace-nowrap">{product.category}</td>
+                          <td className="px-5 py-3 whitespace-nowrap">
+                            <span className="text-white font-medium">${product.price.toFixed(2)}</span>
+                            {product.originalPrice && (
+                              <span className="text-[#C5C6C7] text-xs line-through ml-2">
+                                ${product.originalPrice.toFixed(2)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3 whitespace-nowrap">
+                            <span
+                              className={`text-sm font-medium ${
+                                product.stock === 0
+                                  ? "text-red-400"
+                                  : product.stock < LOW_STOCK_THRESHOLD
+                                  ? "text-yellow-400"
+                                  : "text-green-400"
+                              }`}
+                            >
+                              {product.stock === 0 ? "Out of stock" : `${product.stock} units`}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-[#C5C6C7] text-sm whitespace-nowrap">
+                            {product.rating.toFixed(1)} ★ ({product.reviewCount})
+                          </td>
+                          <td className="px-5 py-3">
+                            <div className="flex items-center justify-end gap-2">
+                              <Link
+                                to={`/admin/products/${product.id}/edit`}
+                                className="p-2 rounded-lg hover:bg-white/10 text-[#C5C6C7] hover:text-white transition-colors"
+                                title="Edit"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </Link>
+                              <button
+                                onClick={() => setDeleteTarget(product)}
+                                className="p-2 rounded-lg hover:bg-red-500/10 text-[#C5C6C7] hover:text-red-400 transition-colors"
+                                title="Delete"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
+
+        {activeTab === "orders" && (
+          <>
+            <div className="flex flex-wrap gap-3 mb-6">
+              <select
+                value={orderStatusFilter}
+                onChange={(e) => setOrderStatusFilter(e.target.value)}
+                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+              >
+                <option value="all">All Order Statuses</option>
+                {ORDER_STATUSES.map((st) => (
+                  <option key={st} value={st} className="capitalize">
+                    {st}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={paymentMethodFilter}
+                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+              >
+                <option value="all">All Payment Methods</option>
+                <option value="cod">Cash on Delivery</option>
+                <option value="stripe">Stripe</option>
+                <option value="paypal">PayPal</option>
+              </select>
+            </div>
+
+            <div className="bg-[#1F2833] border border-white/10 rounded-xl overflow-hidden">
+              {isLoadingOrders ? (
+                <p className="text-[#C5C6C7] text-center py-16">Loading orders...</p>
+              ) : filteredOrders.length === 0 ? (
+                <div className="flex flex-col items-center text-center py-16">
+                  <ClipboardList className="w-12 h-12 text-[#C5C6C7] mb-3" />
+                  <p className="text-[#C5C6C7]">No orders match your filters.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr className="border-b border-white/10 text-sm text-[#C5C6C7]">
+                        <th className="px-5 py-3 font-medium">Order</th>
+                        <th className="px-5 py-3 font-medium">Customer &amp; Address</th>
+                        <th className="px-5 py-3 font-medium">Items</th>
+                        <th className="px-5 py-3 font-medium">Total</th>
+                        <th className="px-5 py-3 font-medium">Method</th>
+                        <th className="px-5 py-3 font-medium">Payment</th>
+                        <th className="px-5 py-3 font-medium">Fulfillment</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredOrders.map((order) => (
+                        <tr key={order.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03] align-top">
+                          <td className="px-5 py-4 whitespace-nowrap">
+                            <p className="text-white font-mono text-sm">#{order.id.slice(0, 8)}</p>
+                            <p className="text-[#C5C6C7] text-xs">{new Date(order.createdAt).toLocaleDateString()}</p>
+                          </td>
+                          <td className="px-5 py-4 text-sm min-w-[200px]">
+                            <p className="text-white font-medium">
+                              {order.shippingAddress?.fullName ||
+                                (order.customer ? `${order.customer.firstName} ${order.customer.lastName}` : "Customer")}
+                            </p>
+                            {order.customer?.email && (
+                              <p className="text-[#C5C6C7] text-xs">{order.customer.email}</p>
+                            )}
+                            {order.shippingAddress && (
+                              <p className="text-[#C5C6C7] text-xs mt-1">
+                                {order.shippingAddress.line1}, {order.shippingAddress.city} {order.shippingAddress.postalCode},{" "}
+                                {order.shippingAddress.country} • {order.shippingAddress.phone}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-5 py-4 text-xs text-[#C5C6C7] min-w-[180px]">
+                            {order.items.map((item, idx) => (
+                              <div key={`${item.productId || item.name}-${idx}`}>
+                                {item.name}
+                                {item.scale ? ` (${item.scale})` : ""} × {item.quantity}
+                              </div>
+                            ))}
+                          </td>
+                          <td className="px-5 py-4 text-white font-semibold whitespace-nowrap">
+                            ${order.total.toFixed(2)}
+                          </td>
+                          <td className="px-5 py-4 whitespace-nowrap">
+                            <span className="text-xs font-semibold uppercase px-2.5 py-1 rounded-full bg-white/10 text-white">
+                              {order.paymentMethod}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4 whitespace-nowrap">
+                            <select
+                              value={order.paymentStatus}
+                              disabled={updatingOrderId === order.id}
+                              onChange={(e) =>
+                                handleUpdateOrder(order.id, {
+                                  paymentStatus: e.target.value as Order["paymentStatus"],
+                                })
+                              }
+                              className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
+                            >
+                              {PAYMENT_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-5 py-4 whitespace-nowrap">
+                            <select
+                              value={order.orderStatus}
+                              disabled={updatingOrderId === order.id}
+                              onChange={(e) =>
+                                handleUpdateOrder(order.id, {
+                                  orderStatus: e.target.value as Order["orderStatus"],
+                                })
+                              }
+                              className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
+                            >
+                              {ORDER_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Delete confirmation modal */}
