@@ -1,279 +1,306 @@
 // ============================================================================
-// src/controllers/paymentController.js
+// src/repositories/orderRepository.js
 //
-// Production-safe payment handlers for Stripe, PayPal, and store checkout
-// configuration (including Cash on Delivery availability & fees).
-// All mock / unverified payment bypass endpoints have been removed.
+// Transactional order management with atomic inventory deduction,
+// idempotent payment confirmation, and automatic restocking on cancellation.
 // ============================================================================
 
-const asyncHandler = require('../utils/asyncHandler');
+const prisma = require('../config/prismaClient');
 const ApiError = require('../utils/ApiError');
-const stripe = require('../config/stripeClient');
-const paypalClient = require('../config/paypalClient');
-const productRepository = require('../repositories/productRepository');
-const orderRepository = require('../repositories/orderRepository');
-const { notifyOrderPlacedInBackground } = require('../services/notificationService');
-const {
-  COD_ONLY_MODE,
-  STRIPE_ENABLED,
-  STRIPE_WEBHOOK_SECRET,
-  PAYPAL_ENABLED,
-  COD_ENABLED,
-  COD_FEE,
-  COD_MAX_AMOUNT,
-  FREE_SHIPPING_THRESHOLD,
-  FLAT_SHIPPING_RATE,
-  TAX_RATE,
-} = require('../config/env');
 
-/** Re-verifies stock before initiating or capturing an online payment. */
-async function assertOrderStockAvailable(order) {
-  const totalsByProduct = new Map();
-  for (const item of order.items) {
-    if (!item.productId) continue;
-    const prev = totalsByProduct.get(item.productId) || { name: item.name, quantity: 0 };
-    totalsByProduct.set(item.productId, { name: item.name, quantity: prev.quantity + item.quantity });
-  }
+const ORDER_INCLUDE = {
+  items: true,
+  user: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+    },
+  },
+};
 
-  for (const [productId, { name, quantity }] of totalsByProduct.entries()) {
-    const product = await productRepository.findById(productId);
-    if (!product || product.stock < quantity) {
-      throw new ApiError(409, `"${name}" no longer has enough stock available.`);
-    }
-  }
+function toOrder(order) {
+  if (!order) return null;
+  return {
+    id: order.id,
+    userId: order.userId,
+    customer: order.user
+      ? {
+          id: order.user.id,
+          firstName: order.user.firstName,
+          lastName: order.user.lastName,
+          email: order.user.email,
+          phone: order.user.phone || null,
+        }
+      : undefined,
+    items: order.items.map((item) => ({
+      productId: item.productId,
+      name: item.name,
+      image: item.image,
+      price: Number(item.price),
+      scale: item.scale,
+      quantity: item.quantity,
+      lineTotal: Math.round(Number(item.price) * item.quantity * 100) / 100,
+    })),
+    shippingAddress: order.shippingAddress,
+    subtotal: Number(order.subtotal),
+    shipping: Number(order.shipping),
+    tax: Number(order.tax),
+    total: Number(order.total),
+    paymentMethod: order.paymentMethod.toLowerCase(),
+    paymentStatus: order.paymentStatus.toLowerCase(),
+    orderStatus: order.orderStatus.toLowerCase(),
+    paymentIntentId: order.paymentIntentId,
+    stockDeducted: Boolean(order.stockDeducted),
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  };
+}
+
+function toEnumUpdates(updates) {
+  const mapped = { ...updates };
+  if (mapped.paymentStatus) mapped.paymentStatus = mapped.paymentStatus.toUpperCase();
+  if (mapped.orderStatus) mapped.orderStatus = mapped.orderStatus.toUpperCase();
+  if (mapped.paymentMethod) mapped.paymentMethod = mapped.paymentMethod.toUpperCase();
+  return mapped;
 }
 
 /**
- * GET /api/payments/config
- * Public endpoint telling the frontend which payment gateways and shipping/COD
- * rules are currently active on this server.
+ * Aggregates quantities per productId so multiple scale variants of the same
+ * product are validated and decremented together cleanly.
  */
-const getPaymentConfig = asyncHandler(async (req, res) => {
-  res.json({
-    success: true,
-    data: {
-      codOnlyMode: COD_ONLY_MODE,
-      stripeEnabled: STRIPE_ENABLED,
-      paypalEnabled: PAYPAL_ENABLED,
-      codEnabled: COD_ENABLED,
-      codFee: COD_FEE,
-      codMaxAmount: COD_MAX_AMOUNT,
-      freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
-      flatShippingRate: FLAT_SHIPPING_RATE,
-      taxRate: TAX_RATE,
-    },
-  });
-});
-
-/**
- * POST /api/payments/stripe/create-payment-intent
- * Body: { orderId }
- */
-const createStripePaymentIntent = asyncHandler(async (req, res) => {
-  if (!stripe || !STRIPE_ENABLED) {
-    throw new ApiError(503, 'Stripe payments are not configured on this server.');
+function aggregateByProduct(items) {
+  const map = new Map();
+  for (const item of items) {
+    if (!item.productId) continue;
+    const prev = map.get(item.productId) || { name: item.name, quantity: 0 };
+    map.set(item.productId, { name: item.name || prev.name, quantity: prev.quantity + item.quantity });
   }
+  return map;
+}
 
-  const { orderId } = req.body;
-  if (!orderId) throw new ApiError(400, 'orderId is required.');
-
-  const order = await orderRepository.findById(orderId);
-  if (!order) throw new ApiError(404, 'Order not found.');
-  if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
-  if (order.paymentMethod !== 'stripe') throw new ApiError(400, 'This order was not created for Stripe payment.');
-  if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
-  if (order.orderStatus === 'cancelled') throw new ApiError(400, 'This order has been cancelled.');
-
-  await assertOrderStockAvailable(order);
-
-  const amountInCents = Math.round(order.total * 100);
-  if (amountInCents < 50) {
-    throw new ApiError(400, 'Order total is below Stripe minimum charge ($0.50).');
+async function clearUserCartTx(tx, userId) {
+  const cart = await tx.cart.findUnique({ where: { userId }, select: { id: true } });
+  if (cart) {
+    await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
   }
+}
 
-  const paymentIntent = await stripe.paymentIntents.create({
-    amount: amountInCents,
-    currency: 'usd',
-    automatic_payment_methods: { enabled: true },
-    metadata: {
-      orderId: order.id,
-      userId: order.userId,
-    },
-  });
+const orderRepository = {
+  async findByUser(userId) {
+    const orders = await prisma.order.findMany({
+      where: { userId },
+      include: ORDER_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map(toOrder);
+  },
 
-  await orderRepository.update(order.id, { paymentIntentId: paymentIntent.id });
+  async findAll() {
+    const orders = await prisma.order.findMany({
+      include: ORDER_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map(toOrder);
+  },
 
-  res.json({
-    success: true,
-    data: {
-      clientSecret: paymentIntent.client_secret,
-    },
-  });
-});
+  async findById(id) {
+    const order = await prisma.order.findUnique({
+      where: { id },
+      include: ORDER_INCLUDE,
+    });
+    return toOrder(order);
+  },
 
-/**
- * POST /api/payments/stripe/webhook
- * Cryptographically verified Stripe webhook handler.
- */
-const stripeWebhook = asyncHandler(async (req, res) => {
-  if (!stripe || !STRIPE_WEBHOOK_SECRET || STRIPE_WEBHOOK_SECRET.includes('your_')) {
-    throw new ApiError(500, 'Stripe webhook is not configured.');
-  }
+  /**
+   * Creates a pending order for online payment (Stripe / PayPal).
+   * Stock is verified before creation and deducted atomically on payment confirmation.
+   */
+  async create({ userId, items, shippingAddress, subtotal, shipping, tax, total, paymentMethod }) {
+    const order = await prisma.order.create({
+      data: {
+        userId,
+        shippingAddress,
+        subtotal,
+        shipping,
+        tax,
+        total,
+        paymentMethod: paymentMethod.toUpperCase(),
+        paymentStatus: 'PENDING',
+        orderStatus: 'PROCESSING',
+        stockDeducted: false,
+        items: {
+          create: items.map((item) => ({
+            productId: item.productId || null,
+            name: item.name,
+            image: item.image || null,
+            price: item.price,
+            quantity: item.quantity,
+            scale: item.scale || null,
+          })),
+        },
+      },
+      include: ORDER_INCLUDE,
+    });
+    return toOrder(order);
+  },
 
-  const signature = req.headers['stripe-signature'];
-  if (!signature) {
-    throw new ApiError(400, 'Missing stripe-signature header.');
-  }
+  /**
+   * Atomically creates a Cash on Delivery order, decrements product stock,
+   * and clears the user's cart in a single database transaction.
+   */
+  async createCodOrder({ userId, items, shippingAddress, subtotal, shipping, tax, total }) {
+    const productTotals = aggregateByProduct(items);
 
-  let event;
-  try {
-    event = stripe.webhooks.constructEvent(req.body, signature, STRIPE_WEBHOOK_SECRET);
-  } catch (err) {
-    throw new ApiError(400, `Webhook signature verification failed: ${err.message}`);
-  }
-
-  if (event.type === 'payment_intent.succeeded') {
-    const paymentIntent = event.data.object;
-    const orderId = paymentIntent.metadata?.orderId;
-    if (orderId) {
-      const order = await orderRepository.findById(orderId);
-      const expectedCents = order ? Math.round(order.total * 100) : 0;
-      if (order && paymentIntent.amount_received >= expectedCents) {
-        const wasAlreadyPaid = order.paymentStatus === 'paid';
-        const confirmedOrder = await orderRepository.confirmPayment(orderId, { paymentIntentId: paymentIntent.id });
-        if (!wasAlreadyPaid && confirmedOrder) {
-          notifyOrderPlacedInBackground(confirmedOrder);
+    const order = await prisma.$transaction(async (tx) => {
+      for (const [productId, { name, quantity }] of productTotals.entries()) {
+        const result = await tx.product.updateMany({
+          where: { id: productId, stock: { gte: quantity } },
+          data: { stock: { decrement: quantity } },
+        });
+        if (result.count === 0) {
+          throw new ApiError(409, `"${name}" no longer has enough stock to complete your order.`);
         }
-      } else {
-        console.error(`[StripeWebhook] Amount mismatch or missing order for ${orderId}`);
       }
-    }
-  }
 
-  if (event.type === 'payment_intent.payment_failed') {
-    const paymentIntent = event.data.object;
-    const orderId = paymentIntent.metadata?.orderId;
-    if (orderId) {
-      await orderRepository.update(orderId, { paymentStatus: 'failed' });
-    }
-  }
+      const created = await tx.order.create({
+        data: {
+          userId,
+          shippingAddress,
+          subtotal,
+          shipping,
+          tax,
+          total,
+          paymentMethod: 'COD',
+          paymentStatus: 'PENDING',
+          orderStatus: 'PROCESSING',
+          stockDeducted: true,
+          items: {
+            create: items.map((item) => ({
+              productId: item.productId || null,
+              name: item.name,
+              image: item.image || null,
+              price: item.price,
+              quantity: item.quantity,
+              scale: item.scale || null,
+            })),
+          },
+        },
+        include: ORDER_INCLUDE,
+      });
 
-  if (event.type === 'charge.refunded') {
-    const charge = event.data.object;
-    const orderId = charge.metadata?.orderId;
-    if (orderId) {
-      await orderRepository.updateStatus(orderId, { paymentStatus: 'refunded' });
-    }
-  }
+      await clearUserCartTx(tx, userId);
+      return created;
+    });
 
-  res.json({ received: true });
-});
+    return toOrder(order);
+  },
 
-/**
- * GET /api/payments/stripe/status/:orderId
- */
-const getPaymentStatus = asyncHandler(async (req, res) => {
-  const order = await orderRepository.findById(req.params.orderId);
-  if (!order) throw new ApiError(404, 'Order not found.');
-  if (order.userId !== req.user.id && req.user.role !== 'admin') {
-    throw new ApiError(403, 'This is not your order.');
-  }
+  /**
+   * Idempotently confirms payment for a Stripe or PayPal order, decrements
+   * stock once (clamped safely at 0 if a race occurred post-capture), and
+   * clears the customer's cart server-side.
+   */
+  async confirmPayment(orderId, { paymentIntentId } = {}) {
+    const updated = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: ORDER_INCLUDE,
+      });
+      if (!order) return null;
 
-  res.json({
-    success: true,
-    data: {
-      paymentStatus: order.paymentStatus,
-      orderStatus: order.orderStatus,
-    },
-  });
-});
+      // Already confirmed - idempotent return for duplicate webhook deliveries
+      if (order.paymentStatus === 'PAID' && order.stockDeducted) {
+        return order;
+      }
 
-/**
- * POST /api/payments/paypal/create-order
- * Body: { orderId }
- */
-const createPaypalOrder = asyncHandler(async (req, res) => {
-  if (!PAYPAL_ENABLED) {
-    throw new ApiError(503, 'PayPal payments are not configured on this server.');
-  }
+      if (!order.stockDeducted) {
+        const productTotals = aggregateByProduct(order.items);
+        for (const [productId, { quantity }] of productTotals.entries()) {
+          const updatedStock = await tx.product.updateMany({
+            where: { id: productId, stock: { gte: quantity } },
+            data: { stock: { decrement: quantity } },
+          });
+          if (updatedStock.count === 0) {
+            // Payment was already captured; clamp stock to 0 and flag in logs for manual fulfillment review.
+            console.warn(`[Inventory] Order ${orderId} paid after stock dropped below ${quantity} for product ${productId}`);
+            await tx.product.updateMany({
+              where: { id: productId },
+              data: { stock: 0 },
+            });
+          }
+        }
+      }
 
-  const { orderId } = req.body;
-  if (!orderId) throw new ApiError(400, 'orderId is required.');
+      const confirmed = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          paymentStatus: 'PAID',
+          stockDeducted: true,
+          ...(paymentIntentId ? { paymentIntentId } : {}),
+        },
+        include: ORDER_INCLUDE,
+      });
 
-  const order = await orderRepository.findById(orderId);
-  if (!order) throw new ApiError(404, 'Order not found.');
-  if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
-  if (order.paymentMethod !== 'paypal') throw new ApiError(400, 'This order was not created for PayPal payment.');
-  if (order.paymentStatus === 'paid') throw new ApiError(400, 'This order has already been paid.');
-  if (order.orderStatus === 'cancelled') throw new ApiError(400, 'This order has been cancelled.');
+      await clearUserCartTx(tx, order.userId);
+      return confirmed;
+    });
 
-  await assertOrderStockAvailable(order);
+    return toOrder(updated);
+  },
 
-  const paypalOrder = await paypalClient.createOrder(order.total, order.id);
-  await orderRepository.update(order.id, { paymentIntentId: paypalOrder.id });
+  /**
+   * Updates orderStatus and/or paymentStatus (admin action).
+   * Automatically restores inventory if an order with deducted stock is cancelled.
+   */
+  async updateStatus(orderId, { orderStatus, paymentStatus }) {
+    const updated = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: ORDER_INCLUDE,
+      });
+      if (!order) return null;
 
-  res.json({ success: true, data: { paypalOrderId: paypalOrder.id } });
-});
+      const nextOrderStatus = orderStatus ? orderStatus.toUpperCase() : order.orderStatus;
+      const nextPaymentStatus = paymentStatus ? paymentStatus.toUpperCase() : order.paymentStatus;
+      let nextStockDeducted = order.stockDeducted;
 
-/**
- * POST /api/payments/paypal/capture-order
- * Body: { orderId, paypalOrderId }
- * Strictly verifies paypalOrderId belongs to this order and captured amount matches.
- */
-const capturePaypalOrder = asyncHandler(async (req, res) => {
-  if (!PAYPAL_ENABLED) {
-    throw new ApiError(503, 'PayPal payments are not configured on this server.');
-  }
+      // Restock once when transitioning into CANCELLED
+      if (nextOrderStatus === 'CANCELLED' && order.orderStatus !== 'CANCELLED' && order.stockDeducted) {
+        const productTotals = aggregateByProduct(order.items);
+        for (const [productId, { quantity }] of productTotals.entries()) {
+          await tx.product.updateMany({
+            where: { id: productId },
+            data: { stock: { increment: quantity } },
+          });
+        }
+        nextStockDeducted = false;
+      }
 
-  const { orderId, paypalOrderId } = req.body;
-  if (!orderId || !paypalOrderId) {
-    throw new ApiError(400, 'orderId and paypalOrderId are required.');
-  }
+      return tx.order.update({
+        where: { id: orderId },
+        data: {
+          orderStatus: nextOrderStatus,
+          paymentStatus: nextPaymentStatus,
+          stockDeducted: nextStockDeducted,
+        },
+        include: ORDER_INCLUDE,
+      });
+    });
 
-  const order = await orderRepository.findById(orderId);
-  if (!order) throw new ApiError(404, 'Order not found.');
-  if (order.userId !== req.user.id) throw new ApiError(403, 'This is not your order.');
-  if (order.paymentMethod !== 'paypal') throw new ApiError(400, 'This order was not created for PayPal payment.');
-  if (order.paymentStatus === 'paid') {
-    return res.json({ success: true, message: 'Order already paid.', data: { order } });
-  }
+    return toOrder(updated);
+  },
 
-  // Critical integrity check: prevent substituting a cheaper PayPal order ID
-  if (!order.paymentIntentId || order.paymentIntentId !== paypalOrderId) {
-    throw new ApiError(400, 'PayPal order ID does not match this order.');
-  }
-
-  await assertOrderStockAvailable(order);
-
-  const captureResult = await paypalClient.captureOrder(paypalOrderId);
-  const captureUnit = captureResult?.purchase_units?.[0];
-  const capture = captureUnit?.payments?.captures?.[0];
-  const capturedValue = capture?.amount?.value ? Number(capture.amount.value) : null;
-  const succeeded =
-    captureResult.status === 'COMPLETED' &&
-    capturedValue !== null &&
-    Math.abs(capturedValue - order.total) < 0.01;
-
-  if (!succeeded) {
-    await orderRepository.update(order.id, { paymentStatus: 'failed' });
-    throw new ApiError(402, 'PayPal payment could not be verified or completed.');
-  }
-
-  const confirmedOrder = await orderRepository.confirmPayment(order.id, { paymentIntentId: paypalOrderId });
-  notifyOrderPlacedInBackground(confirmedOrder);
-
-  res.json({
-    success: true,
-    message: 'Payment captured successfully.',
-    data: { order: confirmedOrder },
-  });
-});
-
-module.exports = {
-  getPaymentConfig,
-  createStripePaymentIntent,
-  stripeWebhook,
-  getPaymentStatus,
-  createPaypalOrder,
-  capturePaypalOrder,
+  async update(id, updates) {
+    const order = await prisma.order.update({
+      where: { id },
+      data: toEnumUpdates(updates),
+      include: ORDER_INCLUDE,
+    });
+    return toOrder(order);
+  },
 };
+
+module.exports = orderRepository;
