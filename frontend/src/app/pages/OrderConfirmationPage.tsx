@@ -73,25 +73,21 @@ export function OrderConfirmationPage() {
       </h1>
       <p className="text-[#C5C6C7] mb-8 max-w-md">
         {isCod
-          ? "Thank you for your order! Your items have been reserved. Please have the exact cash amount ready when your package is delivered."
+          ? "Thank you for your order! Your items have been reserved, and confirmation details have been sent to your email and WhatsApp. Please have the cash amount ready when your package is delivered."
           : isWaitingWebhook
           ? "We're finalizing your payment confirmation with Stripe. You can check your order status below or in your order history."
-          : "Thank you for your order. A confirmation has been recorded, and you can track its status from your order history at any time."}
+          : "Thank you for your order. A confirmation has been sent to your email and WhatsApp, and you can track its status from your order history at any time."}
       </p>
 
       {order && (
         <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6 max-w-md w-full text-left mb-8 space-y-2.5">
           <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Order ID</span>
-            <span className="text-white font-mono">{order.id.slice(0, 8)}</span>
+            <span className="text-white font-mono">#{order.id.slice(0, 8).toUpperCase()}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Payment Method</span>
             <span className="text-white font-medium">{PAYMENT_METHOD_LABEL[order.paymentMethod]}</span>
-          </div>
-          <div className="flex justify-between text-sm">
-            <span className="text-[#C5C6C7]">Total</span>
-            <span className="text-white font-bold">${order.total.toFixed(2)}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Payment Status</span>
@@ -102,6 +98,42 @@ export function OrderConfirmationPage() {
           <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Fulfillment Status</span>
             <span className="text-white capitalize">{order.orderStatus}</span>
+          </div>
+
+          {order.items.length > 0 && (
+            <div className="pt-3 mt-2 border-t border-white/10 space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#C5C6C7]">Items</p>
+              {order.items.map((item, idx) => (
+                <div key={`${item.productId}-${item.scale || idx}`} className="flex justify-between gap-2 text-xs">
+                  <span className="text-[#C5C6C7]">
+                    {item.name}
+                    {item.scale ? ` (${item.scale})` : ""} × {item.quantity}
+                  </span>
+                  <span className="text-white shrink-0">${item.lineTotal.toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-3 mt-2 border-t border-white/10 space-y-1 text-sm">
+            <div className="flex justify-between text-xs text-[#C5C6C7]">
+              <span>Subtotal</span>
+              <span className="text-white">${order.subtotal.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between text-xs text-[#C5C6C7]">
+              <span>Shipping</span>
+              <span className="text-white">{order.shipping === 0 ? "FREE" : `$${order.shipping.toFixed(2)}`}</span>
+            </div>
+            {order.tax > 0 && (
+              <div className="flex justify-between text-xs text-[#C5C6C7]">
+                <span>Tax</span>
+                <span className="text-white">${order.tax.toFixed(2)}</span>
+              </div>
+            )}
+            <div className="flex justify-between pt-1.5 font-bold">
+              <span className="text-white">Total</span>
+              <span className="text-[#FF6B35]">${order.total.toFixed(2)}</span>
+            </div>
           </div>
 
           {isCod && (

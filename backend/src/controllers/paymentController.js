@@ -12,7 +12,9 @@ const stripe = require('../config/stripeClient');
 const paypalClient = require('../config/paypalClient');
 const productRepository = require('../repositories/productRepository');
 const orderRepository = require('../repositories/orderRepository');
+const { notifyOrderPlacedInBackground } = require('../services/notificationService');
 const {
+  COD_ONLY_MODE,
   STRIPE_ENABLED,
   STRIPE_WEBHOOK_SECRET,
   PAYPAL_ENABLED,
@@ -50,6 +52,7 @@ const getPaymentConfig = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     data: {
+      codOnlyMode: COD_ONLY_MODE,
       stripeEnabled: STRIPE_ENABLED,
       paypalEnabled: PAYPAL_ENABLED,
       codEnabled: COD_ENABLED,
@@ -136,7 +139,11 @@ const stripeWebhook = asyncHandler(async (req, res) => {
       const order = await orderRepository.findById(orderId);
       const expectedCents = order ? Math.round(order.total * 100) : 0;
       if (order && paymentIntent.amount_received >= expectedCents) {
-        await orderRepository.confirmPayment(orderId, { paymentIntentId: paymentIntent.id });
+        const wasAlreadyPaid = order.paymentStatus === 'paid';
+        const confirmedOrder = await orderRepository.confirmPayment(orderId, { paymentIntentId: paymentIntent.id });
+        if (!wasAlreadyPaid && confirmedOrder) {
+          notifyOrderPlacedInBackground(confirmedOrder);
+        }
       } else {
         console.error(`[StripeWebhook] Amount mismatch or missing order for ${orderId}`);
       }
@@ -253,6 +260,7 @@ const capturePaypalOrder = asyncHandler(async (req, res) => {
   }
 
   const confirmedOrder = await orderRepository.confirmPayment(order.id, { paymentIntentId: paypalOrderId });
+  notifyOrderPlacedInBackground(confirmedOrder);
 
   res.json({
     success: true,

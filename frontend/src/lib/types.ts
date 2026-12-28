@@ -66,6 +66,7 @@ export interface OrderCustomer {
   firstName: string;
   lastName: string;
   email: string;
+  phone?: string | null;
 }
 
 export interface Order {
@@ -87,6 +88,7 @@ export interface Order {
 }
 
 export interface PaymentConfig {
+  codOnlyMode?: boolean;
   stripeEnabled: boolean;
   paypalEnabled: boolean;
   codEnabled: boolean;

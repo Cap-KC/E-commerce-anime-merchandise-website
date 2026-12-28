@@ -48,7 +48,7 @@ const INFO_PAGES: Record<string, PageContent> = {
     sections: [
       {
         heading: "What payment methods do you accept?",
-        body: "We accept Cash on Delivery (COD), major credit/debit cards and express wallets via Stripe (when enabled), and PayPal.",
+        body: "We currently accept Cash on Delivery (COD) on all eligible orders. Online card and PayPal payments will be enabled soon.",
       },
       {
         heading: "How does Cash on Delivery work?",

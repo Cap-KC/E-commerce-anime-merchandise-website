@@ -2,9 +2,10 @@
 // src/app/pages/CheckoutPage.tsx
 //
 // Production Checkout Flow supporting:
-//   - Cash on Delivery (COD): atomic stock reservation + immediate confirmation
-//   - Stripe (Card / Apple Pay / Google Pay / Klarna / Affirm): via Stripe Elements
-//   - PayPal: via official PayPal JS SDK buttons
+//   - Cash on Delivery (COD): active by default (COD-only mode hides online
+//     payment options cleanly until you set COD_ONLY_MODE=false on the server)
+//   - Stripe & PayPal: automatically appear once COD_ONLY_MODE=false and keys
+//     are configured
 // ============================================================================
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -31,6 +32,7 @@ const EMPTY_ADDRESS: ShippingAddress = {
 };
 
 const DEFAULT_CONFIG: PaymentConfig = {
+  codOnlyMode: true,
   stripeEnabled: false,
   paypalEnabled: false,
   codEnabled: true,
@@ -57,25 +59,35 @@ export function CheckoutPage() {
   const [order, setOrder] = useState<Order | null>(null);
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
 
-  const stripeAvailable = config.stripeEnabled && isStripeFrontendConfigured;
-  const paypalAvailable = config.paypalEnabled && isPaypalFrontendConfigured;
+  const isCodOnly = config.codOnlyMode !== false;
+  const stripeAvailable = !isCodOnly && config.stripeEnabled && isStripeFrontendConfigured;
+  const paypalAvailable = !isCodOnly && config.paypalEnabled && isPaypalFrontendConfigured;
   const codOverLimit = config.codMaxAmount > 0 && cart.subtotal > config.codMaxAmount;
   const codAvailable = config.codEnabled && !codOverLimit;
+  const showOnlineOptions = !isCodOnly && (stripeAvailable || paypalAvailable);
 
   useEffect(() => {
     api
       .get<PaymentConfig>("/payments/config")
       .then((data) => {
         setConfig(data);
-        const canStripe = data.stripeEnabled && isStripeFrontendConfigured;
-        const canPaypal = data.paypalEnabled && isPaypalFrontendConfigured;
+        const codOnly = data.codOnlyMode !== false;
+        const canStripe = !codOnly && data.stripeEnabled && isStripeFrontendConfigured;
+        const canPaypal = !codOnly && data.paypalEnabled && isPaypalFrontendConfigured;
         const canCod = data.codEnabled && !(data.codMaxAmount > 0 && cart.subtotal > data.codMaxAmount);
-        if (canStripe) setPaymentMethod("stripe");
-        else if (canPaypal) setPaymentMethod("paypal");
-        else if (canCod) setPaymentMethod("cod");
+        if (codOnly) {
+          setPaymentMethod("cod");
+        } else if (canStripe) {
+          setPaymentMethod("stripe");
+        } else if (canPaypal) {
+          setPaymentMethod("paypal");
+        } else if (canCod) {
+          setPaymentMethod("cod");
+        }
       })
       .catch(() => {
         setConfig(DEFAULT_CONFIG);
+        setPaymentMethod("cod");
       })
       .finally(() => setIsLoadingConfig(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,23 +119,25 @@ export function CheckoutPage() {
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
+    const chosenMethod: PaymentMethod = isCodOnly ? "cod" : paymentMethod;
+
     setIsSubmitting(true);
     try {
       const { order: createdOrder } = await api.post<{ order: Order }>("/orders", {
         shippingAddress: address,
-        paymentMethod,
+        paymentMethod: chosenMethod,
       });
 
       setOrder(createdOrder);
 
-      if (paymentMethod === "cod") {
+      if (chosenMethod === "cod") {
         await refreshCart();
-        toast.success("Order placed! Pay with cash upon delivery.");
+        toast.success("Order placed! Confirmation sent to your email & WhatsApp.");
         navigate(`/order-confirmation?orderId=${encodeURIComponent(createdOrder.id)}`);
         return;
       }
 
-      if (paymentMethod === "stripe") {
+      if (chosenMethod === "stripe") {
         const intent = await api.post<{ clientSecret: string }>("/payments/stripe/create-payment-intent", {
           orderId: createdOrder.id,
         });
@@ -174,7 +188,15 @@ export function CheckoutPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <AddressField label="Country" field="country" address={address} errors={fieldErrors} onChange={updateAddressField} />
-                  <AddressField label="Phone" field="phone" address={address} errors={fieldErrors} onChange={updateAddressField} />
+                  <AddressField
+                    label="Phone / WhatsApp Number"
+                    field="phone"
+                    placeholder="e.g. +94 77 123 4567"
+                    helperText="Include your country code to receive order updates on WhatsApp."
+                    address={address}
+                    errors={fieldErrors}
+                    onChange={updateAddressField}
+                  />
                 </div>
               </div>
 
@@ -182,7 +204,7 @@ export function CheckoutPage() {
 
               {isLoadingConfig ? (
                 <p className="text-sm text-[#C5C6C7] mb-6">Loading available payment methods...</p>
-              ) : (
+              ) : showOnlineOptions ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
                   <PaymentMethodOption
                     label="Cash on Delivery"
@@ -217,16 +239,40 @@ export function CheckoutPage() {
                     onSelect={() => setPaymentMethod("paypal")}
                   />
                 </div>
+              ) : (
+                <div className="mb-6">
+                  <div className="flex items-center justify-between gap-4 border-2 border-[#FF6B35] bg-[#FF6B35]/10 rounded-lg p-4">
+                    <div className="flex items-center gap-3">
+                      <span className="text-[#FF6B35]">
+                        <Banknote className="w-6 h-6" />
+                      </span>
+                      <div>
+                        <p className="text-white font-semibold">Cash on Delivery (COD)</p>
+                        <p className="text-xs text-[#C5C6C7]">
+                          {codOverLimit
+                            ? `Available for orders up to $${config.codMaxAmount.toFixed(0)}`
+                            : config.codFee > 0
+                            ? `Pay cash upon delivery (+$${config.codFee.toFixed(2)} COD fee)`
+                            : "Pay with cash when your order is delivered to your door"}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold uppercase tracking-wide bg-[#FF6B35] text-white px-2.5 py-1 rounded-full shrink-0">
+                      Selected
+                    </span>
+                  </div>
+                </div>
               )}
 
               {paymentMethod === "cod" && codAvailable && (
                 <div className="mb-6 bg-[#0B0C10]/70 border border-[#FF6B35]/30 rounded-lg p-4 flex items-start gap-3 text-sm text-[#C5C6C7]">
                   <Truck className="w-5 h-5 text-[#FF6B35] shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-white font-semibold mb-1">Cash on Delivery selected</p>
+                    <p className="text-white font-semibold mb-1">Cash on Delivery — Order Confirmation Included</p>
                     <p>
                       Pay <strong className="text-white">${pricing.total.toFixed(2)}</strong> in cash to the courier
-                      when your package arrives. Please keep your phone reachable for delivery confirmation.
+                      when your package arrives. You will receive your order details via email and WhatsApp after
+                      placing your order.
                     </p>
                   </div>
                 </div>
@@ -234,7 +280,9 @@ export function CheckoutPage() {
 
               {noPaymentMethodAvailable && (
                 <div className="mb-6 bg-red-500/10 border border-red-500/40 text-red-300 rounded-lg p-4 text-sm">
-                  No payment methods are currently available for this order total.
+                  {codOverLimit
+                    ? `Cash on Delivery is available for orders up to $${config.codMaxAmount.toFixed(2)}.`
+                    : "No payment methods are currently available for this order total."}
                 </div>
               )}
 
@@ -257,7 +305,7 @@ export function CheckoutPage() {
             </div>
           )}
 
-          {step === "payment" && order && (
+          {step === "payment" && order && !isCodOnly && (
             <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
                 <h2 className="text-xl font-bold text-white flex items-center gap-2">
@@ -291,7 +339,7 @@ export function CheckoutPage() {
                 disabled={isSubmitting}
                 className="text-[#C5C6C7] hover:text-white text-sm mt-6 transition-colors block"
               >
-                ← Back to shipping & payment method
+                ← Back to shipping &amp; payment method
               </button>
             </div>
           )}
@@ -349,12 +397,16 @@ export function CheckoutPage() {
 function AddressField({
   label,
   field,
+  placeholder,
+  helperText,
   address,
   errors,
   onChange,
 }: {
   label: string;
   field: keyof ShippingAddress;
+  placeholder?: string;
+  helperText?: string;
   address: ShippingAddress;
   errors: Record<string, string>;
   onChange: (field: keyof ShippingAddress, value: string) => void;
@@ -364,12 +416,14 @@ function AddressField({
       <label className="block text-white mb-2 text-sm">{label}</label>
       <input
         type="text"
+        placeholder={placeholder}
         value={address[field] || ""}
         onChange={(e) => onChange(field, e.target.value)}
-        className={`w-full bg-[#0B0C10] border rounded-lg py-3 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35] transition-all ${
+        className={`w-full bg-[#0B0C10] border rounded-lg py-3 px-4 text-white placeholder:text-[#C5C6C7]/50 focus:outline-none focus:ring-2 focus:ring-[#FF6B35] transition-all ${
           errors[field] ? "border-red-500" : "border-white/10"
         }`}
       />
+      {helperText && !errors[field] && <p className="text-[#C5C6C7]/80 text-xs mt-1">{helperText}</p>}
       {errors[field] && <p className="text-red-400 text-xs mt-1">{errors[field]}</p>}
     </div>
   );

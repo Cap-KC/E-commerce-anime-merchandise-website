@@ -10,10 +10,12 @@ const ApiError = require('../utils/ApiError');
 const orderRepository = require('../repositories/orderRepository');
 const cartRepository = require('../repositories/cartRepository');
 const { populateCart } = require('./cartController');
+const { notifyOrderPlacedInBackground } = require('../services/notificationService');
 const {
   FREE_SHIPPING_THRESHOLD,
   FLAT_SHIPPING_RATE,
   TAX_RATE,
+  COD_ONLY_MODE,
   STRIPE_ENABLED,
   PAYPAL_ENABLED,
   COD_ENABLED,
@@ -59,6 +61,10 @@ const createOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'paymentMethod must be "stripe", "paypal", or "cod".');
   }
 
+  if (COD_ONLY_MODE && paymentMethod !== 'cod') {
+    throw new ApiError(400, 'Only Cash on Delivery (COD) is currently available.');
+  }
+
   if (paymentMethod === 'stripe' && !STRIPE_ENABLED) {
     throw new ApiError(503, 'Card / Stripe checkout is currently unavailable. Please choose another payment method.');
   }
@@ -102,6 +108,8 @@ const createOrder = asyncHandler(async (req, res) => {
       tax,
       total,
     });
+
+    notifyOrderPlacedInBackground(order);
 
     return res.status(201).json({
       success: true,
