@@ -1,12 +1,8 @@
 // ============================================================================
 // src/app/routes.tsx
-//
-// Defines every page/URL in the app, and wraps the whole tree in our
-// AuthProvider + CartProvider so any page can use useAuth()/useCart().
 // ============================================================================
 
-import { createBrowserRouter } from "react-router";
-import { Outlet } from "react-router";
+import { createBrowserRouter, Link, Outlet } from "react-router";
 import { Toaster } from "sonner";
 
 import { Navbar } from "./components/Navbar";
@@ -24,6 +20,7 @@ import { CartPage } from "./pages/CartPage";
 import { CheckoutPage } from "./pages/CheckoutPage";
 import { OrderConfirmationPage } from "./pages/OrderConfirmationPage";
 import { OrdersPage } from "./pages/OrdersPage";
+import { InfoPage } from "./pages/InfoPage";
 import { AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
 import { AdminProductFormPage } from "./pages/admin/AdminProductFormPage";
 
@@ -38,11 +35,23 @@ function Root() {
           <Navbar />
           <Outlet />
           <Footer />
-          {/* Renders toast notifications (e.g. "Added to cart!") anywhere in the app */}
           <Toaster position="top-right" theme="dark" />
         </div>
       </CartProvider>
     </AuthProvider>
+  );
+}
+
+function NotFoundPage() {
+  return (
+    <div className="bg-[#0B0C10] min-h-[65vh] flex flex-col items-center justify-center px-6 text-center">
+      <p className="text-[#FF6B35] font-bold text-sm uppercase tracking-widest mb-2">404</p>
+      <h1 className="text-4xl font-bold text-white mb-3">Page Not Found</h1>
+      <p className="text-[#C5C6C7] mb-8">The page you're looking for doesn't exist or has been moved.</p>
+      <Link to="/" className="bg-[#FF6B35] hover:bg-[#FF8555] text-white px-6 py-3 rounded-lg font-bold transition-colors">
+        Back to Home
+      </Link>
+    </div>
   );
 }
 
@@ -58,17 +67,17 @@ export const router = createBrowserRouter([
       { path: "login", Component: LoginPage },
       { path: "register", Component: RegisterPage },
       { path: "cart", Component: CartPage },
+      { path: "info/:slug", Component: InfoPage },
 
-      // These routes require the user to be logged in - RequireAuth
-      // redirects to /login automatically if they aren't.
       { path: "checkout", element: <RequireAuth><CheckoutPage /></RequireAuth> },
       { path: "order-confirmation", element: <RequireAuth><OrderConfirmationPage /></RequireAuth> },
       { path: "orders", element: <RequireAuth><OrdersPage /></RequireAuth> },
 
-      // Admin-only catalog management - RequireAdmin redirects non-admins away.
       { path: "admin", element: <RequireAdmin><AdminDashboardPage /></RequireAdmin> },
       { path: "admin/products/new", element: <RequireAdmin><AdminProductFormPage /></RequireAdmin> },
       { path: "admin/products/:id/edit", element: <RequireAdmin><AdminProductFormPage /></RequireAdmin> },
+
+      { path: "*", Component: NotFoundPage },
     ],
   },
 ]);

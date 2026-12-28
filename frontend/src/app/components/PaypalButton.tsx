@@ -1,22 +1,15 @@
 // ============================================================================
 // src/app/components/PaypalButton.tsx
-//
-// Renders PayPal's official "Smart Payment Buttons". Instead of adding a
-// whole extra npm package for this, we load PayPal's own JS SDK directly
-// from their CDN (this is exactly what PayPal's own docs recommend) and
-// use the global `window.paypal` object it creates.
 // ============================================================================
 
-import { useEffect, useRef } from "react";
-import { api } from "../../lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError } from "../../lib/api";
 
 interface PaypalButtonProps {
-  orderId: string; // our OWN order id (from POST /api/orders)
+  orderId: string;
   onSuccess: () => void;
 }
 
-// Extend the Window type so TypeScript knows about the "paypal" global
-// that PayPal's SDK script attaches once it loads.
 declare global {
   interface Window {
     paypal?: any;
@@ -25,13 +18,23 @@ declare global {
 
 const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID || "";
 
-/** Loads the PayPal SDK <script> tag once, and reuses it on future renders. */
+export const isPaypalFrontendConfigured =
+  Boolean(PAYPAL_CLIENT_ID) && !PAYPAL_CLIENT_ID.includes("your_");
+
 function loadPaypalScript(): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (window.paypal) return resolve(); // already loaded
+    if (window.paypal) return resolve();
+
+    const existing = document.querySelector<HTMLScriptElement>('script[data-paypal-sdk="true"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve());
+      existing.addEventListener("error", () => reject(new Error("Failed to load PayPal SDK.")));
+      return;
+    }
 
     const script = document.createElement("script");
-    script.src = `https://www.paypal.com/sdk/js?client-id=${PAYPAL_CLIENT_ID}&currency=USD&intent=capture`;
+    script.dataset.paypalSdk = "true";
+    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(PAYPAL_CLIENT_ID)}&currency=USD&intent=capture`;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error("Failed to load PayPal SDK."));
     document.body.appendChild(script);
@@ -40,53 +43,76 @@ function loadPaypalScript(): Promise<void> {
 
 export function PaypalButton({ orderId, onSuccess }: PaypalButtonProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isPaypalFrontendConfigured) return;
+
     let isCancelled = false;
+    setErrorMessage(null);
 
-    loadPaypalScript().then(() => {
-      if (isCancelled || !containerRef.current || !window.paypal) return;
+    loadPaypalScript()
+      .then(() => {
+        if (isCancelled || !containerRef.current || !window.paypal) return;
+        containerRef.current.innerHTML = "";
 
-      // Make sure we don't render duplicate buttons if this effect re-runs
-      containerRef.current.innerHTML = "";
+        window.paypal
+          .Buttons({
+            style: { color: "gold", shape: "pill", label: "paypal", height: 48 },
 
-      window.paypal
-        .Buttons({
-          style: { color: "gold", shape: "pill", label: "paypal", height: 48 },
+            createOrder: async () => {
+              setErrorMessage(null);
+              const data = await api.post<{ paypalOrderId: string }>("/payments/paypal/create-order", { orderId });
+              return data.paypalOrderId;
+            },
 
-          // Called when the customer clicks the PayPal button - we ask OUR
-          // backend to create the matching PayPal order (this keeps the
-          // real dollar amount server-side, not trusted from the browser).
-          createOrder: async () => {
-            const data = await api.post<{ paypalOrderId: string }>("/payments/paypal/create-order", { orderId });
-            return data.paypalOrderId;
-          },
+            onApprove: async (paypalData: { orderID: string }) => {
+              try {
+                await api.post("/payments/paypal/capture-order", {
+                  orderId,
+                  paypalOrderId: paypalData.orderID,
+                });
+                onSuccess();
+              } catch (err) {
+                setErrorMessage(
+                  err instanceof ApiError ? err.message : "Could not capture PayPal payment. Please try again."
+                );
+              }
+            },
 
-          // Called after the customer approves the payment in the PayPal
-          // popup - we tell our backend to actually capture (charge) it.
-          onApprove: async (paypalData: { orderID: string }) => {
-            await api.post("/payments/paypal/capture-order", {
-              orderId,
-              paypalOrderId: paypalData.orderID,
-            });
-            onSuccess();
-          },
-        })
-        .render(containerRef.current);
-    });
+            onError: () => {
+              setErrorMessage("PayPal encountered an error. Please try again or choose another payment method.");
+            },
+          })
+          .render(containerRef.current);
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setErrorMessage("Could not load PayPal checkout. Please refresh or choose another payment method.");
+        }
+      });
 
     return () => {
       isCancelled = true;
     };
   }, [orderId, onSuccess]);
 
-  if (!PAYPAL_CLIENT_ID) {
+  if (!isPaypalFrontendConfigured) {
     return (
       <p className="text-sm text-[#C5C6C7]">
-        PayPal checkout isn't configured yet - add VITE_PAYPAL_CLIENT_ID to frontend/.env.
+        PayPal checkout is not configured yet. Please select another payment method.
       </p>
     );
   }
 
-  return <div ref={containerRef} />;
+  return (
+    <div className="space-y-4">
+      {errorMessage && (
+        <div className="bg-red-500/10 border border-red-500/40 text-red-400 rounded-lg px-4 py-3 text-sm">
+          {errorMessage}
+        </div>
+      )}
+      <div ref={containerRef} />
+    </div>
+  );
 }
