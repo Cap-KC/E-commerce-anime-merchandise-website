@@ -21,6 +21,7 @@ const {
   WHATSAPP_META_API_VERSION,
   WHATSAPP_META_CUSTOMER_TEMPLATE,
   WHATSAPP_META_ADMIN_TEMPLATE,
+  WHATSAPP_META_STATUS_UPDATE_TEMPLATE,
   WHATSAPP_META_TEMPLATE_LANG,
   TWILIO_ACCOUNT_SID,
   TWILIO_AUTH_TOKEN,
@@ -345,8 +346,100 @@ async function sendAdminOrderWhatsApp(order) {
   };
 }
 
+function buildStatusTransitionLabel(previousStatus, currentStatus) {
+  const curr = String(currentStatus || '').toUpperCase();
+  const prev = previousStatus ? String(previousStatus).toUpperCase() : '';
+  return prev && prev !== curr ? `${prev} → ${curr}` : curr;
+}
+
+function buildCustomerStatusUpdateWhatsAppMessage(order, changes = {}) {
+  const shortId = String(order.id).slice(0, 8).toUpperCase();
+  const recipientName =
+    order.shippingAddress?.fullName ||
+    order.customer?.firstName ||
+    'Valued Customer';
+  const orderStatus = String(order.orderStatus || 'processing').toLowerCase();
+  const paymentStatus = String(order.paymentStatus || 'pending').toLowerCase();
+  const note = typeof changes.note === 'string' ? changes.note.trim() : '';
+
+  let headline = `🔔 *Order Update — ${STORE_NAME}*`;
+  let summaryLine = `Hi ${recipientName}, here is an update on your order #${shortId}.`;
+
+  if (orderStatus === 'delivered' && paymentStatus === 'paid') {
+    headline = `📦✅ *Order Delivered & Paid — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, great news! Your order #${shortId} has been delivered and your payment of ${formatMoney(order.total)} is confirmed as paid. Thank you for shopping with us!`;
+  } else if (orderStatus === 'delivered') {
+    headline = `📦 *Order Delivered — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been delivered! We hope you enjoy your items.`;
+  } else if (orderStatus === 'shipped') {
+    headline = `🚚 *Order Shipped — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been shipped and is on its way!`;
+  } else if (orderStatus === 'cancelled') {
+    headline = `❌ *Order Cancelled — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been cancelled. Reply here if you have any questions.`;
+  } else if (paymentStatus === 'paid') {
+    headline = `💳 *Payment Confirmed — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, we have confirmed your payment of ${formatMoney(order.total)} for order #${shortId}.`;
+  } else if (paymentStatus === 'refunded') {
+    headline = `💸 *Payment Refunded — ${STORE_NAME}*`;
+    summaryLine = `Hi ${recipientName}, your payment for order #${shortId} has been refunded.`;
+  }
+
+  const lines = [
+    headline,
+    '',
+    summaryLine,
+    '',
+    `*Order ID:* #${shortId}`,
+    `*Payment Status:* ${buildStatusTransitionLabel(changes.previousPaymentStatus, order.paymentStatus)}`,
+    `*Fulfillment Status:* ${buildStatusTransitionLabel(changes.previousOrderStatus, order.orderStatus)}`,
+    ...(note ? ['', `*Note:* ${note}`] : []),
+    '',
+    '*Items:*',
+    buildItemsSummary(order.items),
+    '',
+    `*Total:* ${formatMoney(order.total)}`,
+    `View your order: ${CLIENT_URL}/orders`,
+  ];
+
+  return lines.join('\n');
+}
+
+function buildCustomerStatusUpdateWhatsAppUrl(order, changes = {}) {
+  const rawPhone = order.shippingAddress?.phone || order.customer?.phone;
+  const toE164 = normalizePhoneToE164(rawPhone);
+  if (!toE164) return null;
+  const digits = toE164.replace(/^\+/, '');
+  const text = buildCustomerStatusUpdateWhatsAppMessage(order, changes);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+async function sendCustomerOrderStatusUpdateWhatsApp(order, changes = {}) {
+  const rawPhone = order.shippingAddress?.phone || order.customer?.phone;
+  const shortId = String(order.id).slice(0, 8).toUpperCase();
+  const recipientName = order.shippingAddress?.fullName || order.customer?.firstName || 'Customer';
+
+  return dispatchWhatsApp({
+    rawPhone,
+    text: buildCustomerStatusUpdateWhatsAppMessage(order, changes),
+    templateName: WHATSAPP_META_STATUS_UPDATE_TEMPLATE || null,
+    // Template parameter order if using an approved Meta template:
+    // {{1}} customer name, {{2}} order ID, {{3}} payment status, {{4}} fulfillment status, {{5}} total
+    templateParams: [
+      recipientName,
+      `#${shortId}`,
+      String(order.paymentStatus || 'pending').toUpperCase(),
+      String(order.orderStatus || 'processing').toUpperCase(),
+      formatMoney(order.total),
+    ],
+  });
+}
+
 module.exports = {
   normalizePhoneToE164,
   sendCustomerOrderWhatsApp,
   sendAdminOrderWhatsApp,
+  buildCustomerStatusUpdateWhatsAppMessage,
+  buildCustomerStatusUpdateWhatsAppUrl,
+  sendCustomerOrderStatusUpdateWhatsApp,
 };

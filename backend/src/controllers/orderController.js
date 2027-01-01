@@ -10,8 +10,12 @@ const ApiError = require('../utils/ApiError');
 const orderRepository = require('../repositories/orderRepository');
 const cartRepository = require('../repositories/cartRepository');
 const { populateCart } = require('./cartController');
-const { notifyOrderPlacedInBackground } = require('../services/notificationService');
 const {
+  notifyOrderPlacedInBackground,
+  notifyOrderStatusUpdated,
+} = require('../services/notificationService');
+const {
+  STORE_NAME,
   FREE_SHIPPING_THRESHOLD,
   FLAT_SHIPPING_RATE,
   TAX_RATE,
@@ -21,7 +25,14 @@ const {
   COD_ENABLED,
   COD_FEE,
   COD_MAX_AMOUNT,
+  EMAIL_ENABLED,
+  WHATSAPP_ENABLED,
+  WHATSAPP_PROVIDER,
+  DEFAULT_PHONE_COUNTRY_CODE,
 } = require('../config/env');
+
+const ALLOWED_ORDER_STATUSES = ['processing', 'shipped', 'delivered', 'cancelled'];
+const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'];
 
 /**
  * Checks that every item in the populated cart is in stock (aggregating
@@ -153,36 +164,131 @@ const getOrderById = asyncHandler(async (req, res) => {
 /** GET /api/orders/admin/all - every order, admin only */
 const getAllOrders = asyncHandler(async (req, res) => {
   const orders = await orderRepository.findAll();
-  res.json({ success: true, data: { orders } });
+  res.json({
+    success: true,
+    data: {
+      orders,
+      notificationConfig: {
+        emailEnabled: EMAIL_ENABLED,
+        whatsappEnabled: WHATSAPP_ENABLED,
+        whatsappProvider: WHATSAPP_PROVIDER,
+        defaultPhoneCountryCode: DEFAULT_PHONE_COUNTRY_CODE,
+        storeName: STORE_NAME,
+      },
+    },
+  });
 });
+
+function buildNotificationSummaryMessage(notifications) {
+  const emailSent = notifications?.email?.status === 'sent';
+  const whatsappSent = notifications?.whatsapp?.status === 'sent';
+
+  if (emailSent && whatsappSent) {
+    return 'Customer notified via email and WhatsApp.';
+  }
+  if (emailSent) {
+    return `Status update email sent to ${notifications.email.to}.`;
+  }
+  if (whatsappSent) {
+    return `Status update WhatsApp sent to ${notifications.whatsapp.to}.`;
+  }
+  return 'Could not send automated notification. Check channel details.';
+}
 
 /**
  * PUT /api/orders/:id/status - admin only
  * Allows updating orderStatus and/or paymentStatus (e.g., marking COD orders
  * as paid once cash is collected upon delivery, or restocking on cancel).
+ * Optionally sends a customer notification when notifyCustomer=true.
  */
 const updateOrderStatus = asyncHandler(async (req, res) => {
-  const { orderStatus, paymentStatus } = req.body;
-  const allowedOrderStatuses = ['processing', 'shipped', 'delivered', 'cancelled'];
-  const allowedPaymentStatuses = ['pending', 'paid', 'failed', 'refunded'];
+  const { orderStatus, paymentStatus, notifyCustomer = false, note } = req.body;
 
   if (!orderStatus && !paymentStatus) {
     throw new ApiError(400, 'Please provide orderStatus or paymentStatus to update.');
   }
 
-  if (orderStatus && !allowedOrderStatuses.includes(orderStatus)) {
-    throw new ApiError(400, `orderStatus must be one of: ${allowedOrderStatuses.join(', ')}`);
+  if (orderStatus && !ALLOWED_ORDER_STATUSES.includes(orderStatus)) {
+    throw new ApiError(400, `orderStatus must be one of: ${ALLOWED_ORDER_STATUSES.join(', ')}`);
   }
 
-  if (paymentStatus && !allowedPaymentStatuses.includes(paymentStatus)) {
-    throw new ApiError(400, `paymentStatus must be one of: ${allowedPaymentStatuses.join(', ')}`);
+  if (paymentStatus && !ALLOWED_PAYMENT_STATUSES.includes(paymentStatus)) {
+    throw new ApiError(400, `paymentStatus must be one of: ${ALLOWED_PAYMENT_STATUSES.join(', ')}`);
+  }
+
+  if (note !== undefined && (typeof note !== 'string' || note.length > 500)) {
+    throw new ApiError(400, 'note must be a string of at most 500 characters.');
   }
 
   const order = await orderRepository.findById(req.params.id);
   if (!order) throw new ApiError(404, 'Order not found.');
 
   const updated = await orderRepository.updateStatus(order.id, { orderStatus, paymentStatus });
-  res.json({ success: true, message: 'Order updated.', data: { order: updated } });
+
+  let notifications = null;
+  if (notifyCustomer === true) {
+    notifications = await notifyOrderStatusUpdated(updated, {
+      previousOrderStatus: order.orderStatus,
+      previousPaymentStatus: order.paymentStatus,
+      note,
+    });
+  }
+
+  res.json({
+    success: true,
+    message: notifications ? buildNotificationSummaryMessage(notifications) : 'Order updated.',
+    data: {
+      order: updated,
+      ...(notifications ? { notifications } : {}),
+    },
+  });
 });
 
-module.exports = { createOrder, getMyOrders, getOrderById, getAllOrders, updateOrderStatus };
+/**
+ * POST /api/orders/:id/notify - admin only
+ * Sends an order status update notification (Email + WhatsApp if configured)
+ * to the customer for the order's current paymentStatus and orderStatus,
+ * and returns a ready-to-open manual wa.me link for WhatsApp.
+ */
+const notifyOrderCustomer = asyncHandler(async (req, res) => {
+  const { previousOrderStatus, previousPaymentStatus, note } = req.body || {};
+
+  if (previousOrderStatus && !ALLOWED_ORDER_STATUSES.includes(previousOrderStatus)) {
+    throw new ApiError(400, `previousOrderStatus must be one of: ${ALLOWED_ORDER_STATUSES.join(', ')}`);
+  }
+
+  if (previousPaymentStatus && !ALLOWED_PAYMENT_STATUSES.includes(previousPaymentStatus)) {
+    throw new ApiError(400, `previousPaymentStatus must be one of: ${ALLOWED_PAYMENT_STATUSES.join(', ')}`);
+  }
+
+  if (note !== undefined && (typeof note !== 'string' || note.length > 500)) {
+    throw new ApiError(400, 'note must be a string of at most 500 characters.');
+  }
+
+  const order = await orderRepository.findById(req.params.id);
+  if (!order) throw new ApiError(404, 'Order not found.');
+
+  const notifications = await notifyOrderStatusUpdated(order, {
+    previousOrderStatus,
+    previousPaymentStatus,
+    note,
+  });
+
+  res.json({
+    success: true,
+    message: buildNotificationSummaryMessage(notifications),
+    data: {
+      order,
+      notifications,
+    },
+  });
+});
+
+module.exports = {
+  createOrder,
+  getMyOrders,
+  getOrderById,
+  getAllOrders,
+  updateOrderStatus,
+  notifyOrderCustomer,
+};

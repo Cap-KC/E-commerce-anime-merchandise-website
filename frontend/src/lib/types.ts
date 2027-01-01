@@ -97,4 +97,30 @@ export interface PaymentConfig {
   freeShippingThreshold: number;
   flatShippingRate: number;
   taxRate: number;
+  storeWhatsAppNumber?: string;
+}
+
+export interface AdminNotificationConfig {
+  emailEnabled: boolean;
+  whatsappEnabled: boolean;
+  whatsappProvider: string;
+  defaultPhoneCountryCode: string;
+  storeName: string;
+}
+
+export interface NotificationChannelResult {
+  status: "sent" | "skipped" | "failed";
+  to?: string;
+  provider?: string;
+  reason?: string;
+  error?: string;
+  manualUrl?: string | null;
+}
+
+export interface OrderNotificationResponse {
+  order: Order;
+  notifications: {
+    email: NotificationChannelResult;
+    whatsapp: NotificationChannelResult;
+  };
 }

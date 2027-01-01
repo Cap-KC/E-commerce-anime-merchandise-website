@@ -7,8 +7,17 @@
 // blocks the other channels.
 // ============================================================================
 
-const { sendCustomerOrderEmail, sendAdminOrderEmail } = require('./emailService');
-const { sendCustomerOrderWhatsApp, sendAdminOrderWhatsApp } = require('./whatsappService');
+const {
+  sendCustomerOrderEmail,
+  sendAdminOrderEmail,
+  sendCustomerOrderStatusUpdateEmail,
+} = require('./emailService');
+const {
+  sendCustomerOrderWhatsApp,
+  sendAdminOrderWhatsApp,
+  sendCustomerOrderStatusUpdateWhatsApp,
+  buildCustomerStatusUpdateWhatsAppUrl,
+} = require('./whatsappService');
 
 function summarizeResult(settled) {
   if (settled.status === 'fulfilled') {
@@ -55,7 +64,48 @@ function notifyOrderPlacedInBackground(order) {
   });
 }
 
+function formatChannelResult(settled) {
+  if (settled.status === 'fulfilled') {
+    return settled.value;
+  }
+  return {
+    status: 'failed',
+    error: settled.reason?.message || String(settled.reason || 'Unknown error'),
+  };
+}
+
+/**
+ * Sends a status-update notification (Payment & Fulfillment status) to the
+ * customer via Email and WhatsApp (when configured), and also returns a
+ * ready-to-open manual wa.me link for WhatsApp when the API is not set up yet.
+ */
+async function notifyOrderStatusUpdated(order, changes = {}) {
+  if (!order) return null;
+
+  const [emailSettled, whatsappSettled] = await Promise.allSettled([
+    sendCustomerOrderStatusUpdateEmail(order, changes),
+    sendCustomerOrderStatusUpdateWhatsApp(order, changes),
+  ]);
+
+  const email = formatChannelResult(emailSettled);
+  const whatsapp = {
+    ...formatChannelResult(whatsappSettled),
+    manualUrl: buildCustomerStatusUpdateWhatsAppUrl(order, changes),
+  };
+
+  const shortId = String(order.id).slice(0, 8).toUpperCase();
+  console.log(
+    `[Notifications] Status update for Order #${shortId} ` +
+      `(payment=${order.paymentStatus}, fulfillment=${order.orderStatus}) -> ` +
+      `customerEmail: ${summarizeResult(emailSettled)} | ` +
+      `customerWhatsApp: ${summarizeResult(whatsappSettled)}`
+  );
+
+  return { email, whatsapp };
+}
+
 module.exports = {
   notifyOrderPlaced,
   notifyOrderPlacedInBackground,
+  notifyOrderStatusUpdated,
 };
