@@ -15,8 +15,12 @@ import {
   AlertTriangle,
   Banknote,
   Boxes,
+  Check,
   ClipboardList,
   Layers,
+  Loader2,
+  Mail,
+  MessageCircle,
   Package,
   PackageX,
   Pencil,
@@ -25,13 +29,123 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
-import type { Order, Product } from "../../../lib/types";
+import type {
+  AdminNotificationConfig,
+  Order,
+  OrderNotificationResponse,
+  Product,
+} from "../../../lib/types";
 import { ImageWithFallback } from "../../components/figma/ImageWithFallback";
 
 const LOW_STOCK_THRESHOLD = 10;
 
 const ORDER_STATUSES: Order["orderStatus"][] = ["processing", "shipped", "delivered", "cancelled"];
 const PAYMENT_STATUSES: Order["paymentStatus"][] = ["pending", "paid", "failed", "refunded"];
+
+interface PendingOrderChange {
+  previousPaymentStatus: Order["paymentStatus"];
+  previousOrderStatus: Order["orderStatus"];
+}
+
+function normalizePhoneDigitsForWhatsApp(rawPhone?: string | null, defaultCountryCode = ""): string | null {
+  if (!rawPhone) return null;
+  let cleaned = String(rawPhone).trim().replace(/^whatsapp:/i, "");
+  cleaned = cleaned.replace(/[\s\-().]/g, "");
+
+  if (cleaned.startsWith("00")) {
+    cleaned = `+${cleaned.slice(2)}`;
+  }
+
+  const defaultCC = defaultCountryCode.replace(/[^\d+]/g, "");
+  const normalizedCC = defaultCC ? (defaultCC.startsWith("+") ? defaultCC : `+${defaultCC}`) : "";
+
+  if (!cleaned.startsWith("+")) {
+    if (cleaned.startsWith("0") && normalizedCC) {
+      cleaned = `${normalizedCC}${cleaned.replace(/^0+/, "")}`;
+    } else if (normalizedCC && cleaned.length <= 10) {
+      cleaned = `${normalizedCC}${cleaned}`;
+    } else {
+      cleaned = `+${cleaned}`;
+    }
+  }
+
+  const digits = cleaned.slice(1).replace(/\D/g, "");
+  if (digits.length < 8 || digits.length > 15) return null;
+  return digits;
+}
+
+function buildStatusTransition(prev: string | undefined, curr: string): string {
+  const currUpper = curr.toUpperCase();
+  const prevUpper = prev ? prev.toUpperCase() : "";
+  return prevUpper && prevUpper !== currUpper ? `${prevUpper} → ${currUpper}` : currUpper;
+}
+
+function buildCustomerWhatsAppStatusUrl(
+  order: Order,
+  change: PendingOrderChange | undefined,
+  config: AdminNotificationConfig | null
+): string | null {
+  const rawPhone = order.shippingAddress?.phone || order.customer?.phone;
+  const digits = normalizePhoneDigitsForWhatsApp(rawPhone, config?.defaultPhoneCountryCode || "");
+  if (!digits) return null;
+
+  const storeName = config?.storeName || "True Warrior Merch";
+  const shortId = order.id.slice(0, 8).toUpperCase();
+  const recipientName =
+    order.shippingAddress?.fullName ||
+    order.customer?.firstName ||
+    "Valued Customer";
+
+  let headline = `🔔 *Order Update — ${storeName}*`;
+  let summaryLine = `Hi ${recipientName}, here is an update on your order #${shortId}.`;
+
+  if (order.orderStatus === "delivered" && order.paymentStatus === "paid") {
+    headline = `📦✅ *Order Delivered & Paid — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, great news! Your order #${shortId} has been delivered and your payment of $${order.total.toFixed(2)} is confirmed as paid. Thank you for shopping with us!`;
+  } else if (order.orderStatus === "delivered") {
+    headline = `📦 *Order Delivered — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been delivered! We hope you enjoy your items.`;
+  } else if (order.orderStatus === "shipped") {
+    headline = `🚚 *Order Shipped — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been shipped and is on its way!`;
+  } else if (order.orderStatus === "cancelled") {
+    headline = `❌ *Order Cancelled — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, your order #${shortId} has been cancelled. Reply here if you have any questions.`;
+  } else if (order.paymentStatus === "paid") {
+    headline = `💳 *Payment Confirmed — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, we have confirmed your payment of $${order.total.toFixed(2)} for order #${shortId}.`;
+  } else if (order.paymentStatus === "refunded") {
+    headline = `💸 *Payment Refunded — ${storeName}*`;
+    summaryLine = `Hi ${recipientName}, your payment for order #${shortId} has been refunded.`;
+  }
+
+  const itemsText = order.items
+    .map(
+      (item) =>
+        `• ${item.name}${item.scale ? ` (${item.scale})` : ""} × ${item.quantity} — $${(
+          item.lineTotal ?? item.price * item.quantity
+        ).toFixed(2)}`
+    )
+    .join("\n");
+
+  const lines = [
+    headline,
+    "",
+    summaryLine,
+    "",
+    `*Order ID:* #${shortId}`,
+    `*Payment Status:* ${buildStatusTransition(change?.previousPaymentStatus, order.paymentStatus)}`,
+    `*Fulfillment Status:* ${buildStatusTransition(change?.previousOrderStatus, order.orderStatus)}`,
+    "",
+    "*Items:*",
+    itemsText,
+    "",
+    `*Total:* $${order.total.toFixed(2)}`,
+    `View your order: ${window.location.origin}/orders`,
+  ];
+
+  return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join("\n"))}`;
+}
 
 export function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<"products" | "orders">("products");
@@ -51,6 +165,10 @@ export function AdminDashboardPage() {
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>("all");
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [notifyingOrderId, setNotifyingOrderId] = useState<string | null>(null);
+  const [notificationConfig, setNotificationConfig] = useState<AdminNotificationConfig | null>(null);
+  const [pendingNotify, setPendingNotify] = useState<Record<string, PendingOrderChange>>({});
+  const [notifiedOrderIds, setNotifiedOrderIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     loadProducts();
@@ -69,8 +187,13 @@ export function AdminDashboardPage() {
   function loadOrders() {
     setIsLoadingOrders(true);
     api
-      .get<{ orders: Order[] }>("/orders/admin/all")
-      .then((data) => setOrders(data.orders))
+      .get<{ orders: Order[]; notificationConfig?: AdminNotificationConfig }>("/orders/admin/all")
+      .then((data) => {
+        setOrders(data.orders);
+        if (data.notificationConfig) {
+          setNotificationConfig(data.notificationConfig);
+        }
+      })
       .catch(() => toast.error("Could not load orders."))
       .finally(() => setIsLoadingOrders(false));
   }
@@ -127,6 +250,7 @@ export function AdminDashboardPage() {
   }
 
   async function handleUpdateOrder(orderId: string, updates: { orderStatus?: Order["orderStatus"]; paymentStatus?: Order["paymentStatus"] }) {
+    const existingOrder = orders.find((o) => o.id === orderId);
     setUpdatingOrderId(orderId);
     try {
       const data = await api.put<{ order: Order }>(`/orders/${orderId}/status`, updates);
@@ -134,11 +258,86 @@ export function AdminDashboardPage() {
       if (updates.orderStatus === "cancelled") {
         loadProducts(); // Refresh catalog stock counts after restock
       }
-      toast.success("Order updated.");
+
+      if (existingOrder) {
+        setPendingNotify((prev) => {
+          const base = prev[orderId] || {
+            previousPaymentStatus: existingOrder.paymentStatus,
+            previousOrderStatus: existingOrder.orderStatus,
+          };
+          const isBackToOriginal =
+            data.order.paymentStatus === base.previousPaymentStatus &&
+            data.order.orderStatus === base.previousOrderStatus;
+          if (isBackToOriginal) {
+            const next = { ...prev };
+            delete next[orderId];
+            return next;
+          }
+          return { ...prev, [orderId]: base };
+        });
+        setNotifiedOrderIds((prev) => {
+          if (!prev[orderId]) return prev;
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
+        });
+      }
+
+      toast.success("Order updated. Click 'Send Email' to notify the customer.");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Could not update order.");
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleNotifyCustomer(order: Order) {
+    setNotifyingOrderId(order.id);
+    const changeInfo = pendingNotify[order.id];
+    try {
+      const data = await api.post<OrderNotificationResponse>(`/orders/${order.id}/notify`, {
+        ...(changeInfo
+          ? {
+              previousPaymentStatus: changeInfo.previousPaymentStatus,
+              previousOrderStatus: changeInfo.previousOrderStatus,
+            }
+          : {}),
+      });
+
+      const { email, whatsapp } = data.notifications;
+      const emailSent = email.status === "sent";
+      const whatsappSent = whatsapp.status === "sent";
+
+      if (emailSent && whatsappSent) {
+        toast.success(`Email (${email.to}) and WhatsApp update sent to customer.`);
+      } else if (emailSent && whatsapp.status === "skipped") {
+        toast.success(
+          `Update email sent to ${email.to}. WhatsApp API isn't configured yet — use the WhatsApp button if needed.`
+        );
+      } else if (emailSent && whatsapp.status === "failed") {
+        toast.warning(`Email sent to ${email.to}, but WhatsApp failed: ${whatsapp.error || "Unknown error"}`);
+      } else if (whatsappSent) {
+        toast.warning(
+          `WhatsApp sent to ${whatsapp.to}, but email was not sent (${email.error || email.reason || "Check SMTP config"}).`
+        );
+      } else {
+        toast.error(
+          `Could not send email: ${email.error || email.reason || "Check SMTP settings in backend .env"}.`
+        );
+      }
+
+      if (emailSent || whatsappSent) {
+        setPendingNotify((prev) => {
+          const next = { ...prev };
+          delete next[order.id];
+          return next;
+        });
+        setNotifiedOrderIds((prev) => ({ ...prev, [order.id]: true }));
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not send notification email.");
+    } finally {
+      setNotifyingOrderId(null);
     }
   }
 
@@ -324,29 +523,58 @@ export function AdminDashboardPage() {
 
         {activeTab === "orders" && (
           <>
-            <div className="flex flex-wrap gap-3 mb-6">
-              <select
-                value={orderStatusFilter}
-                onChange={(e) => setOrderStatusFilter(e.target.value)}
-                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
-              >
-                <option value="all">All Order Statuses</option>
-                {ORDER_STATUSES.map((st) => (
-                  <option key={st} value={st} className="capitalize">
-                    {st}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={paymentMethodFilter}
-                onChange={(e) => setPaymentMethodFilter(e.target.value)}
-                className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
-              >
-                <option value="all">All Payment Methods</option>
-                <option value="cod">Cash on Delivery</option>
-                <option value="stripe">Stripe</option>
-                <option value="paypal">PayPal</option>
-              </select>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <div className="flex flex-wrap gap-3">
+                <select
+                  value={orderStatusFilter}
+                  onChange={(e) => setOrderStatusFilter(e.target.value)}
+                  className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+                >
+                  <option value="all">All Order Statuses</option>
+                  {ORDER_STATUSES.map((st) => (
+                    <option key={st} value={st} className="capitalize">
+                      {st}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={paymentMethodFilter}
+                  onChange={(e) => setPaymentMethodFilter(e.target.value)}
+                  className="bg-[#1F2833] border border-white/10 rounded-lg py-2.5 px-4 text-white focus:outline-none focus:ring-2 focus:ring-[#FF6B35]"
+                >
+                  <option value="all">All Payment Methods</option>
+                  <option value="cod">Cash on Delivery</option>
+                  <option value="stripe">Stripe</option>
+                  <option value="paypal">PayPal</option>
+                </select>
+              </div>
+
+              {notificationConfig && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border ${
+                      notificationConfig.emailEnabled
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                        : "bg-yellow-500/10 border-yellow-500/30 text-yellow-300"
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    {notificationConfig.emailEnabled ? "Email: Ready" : "Email: Not configured"}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border ${
+                      notificationConfig.whatsappEnabled
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                        : "bg-white/5 border-white/15 text-[#C5C6C7]"
+                    }`}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
+                    {notificationConfig.whatsappEnabled
+                      ? `WhatsApp API: Active (${notificationConfig.whatsappProvider})`
+                      : "WhatsApp API: Not set up (manual button ready)"}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="bg-[#1F2833] border border-white/10 rounded-xl overflow-hidden">
@@ -369,84 +597,185 @@ export function AdminDashboardPage() {
                         <th className="px-5 py-3 font-medium">Method</th>
                         <th className="px-5 py-3 font-medium">Payment</th>
                         <th className="px-5 py-3 font-medium">Fulfillment</th>
+                        <th className="px-5 py-3 font-medium">Notify Customer</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredOrders.map((order) => (
-                        <tr key={order.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03] align-top">
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            <p className="text-white font-mono text-sm">#{order.id.slice(0, 8)}</p>
-                            <p className="text-[#C5C6C7] text-xs">{new Date(order.createdAt).toLocaleDateString()}</p>
-                          </td>
-                          <td className="px-5 py-4 text-sm min-w-[200px]">
-                            <p className="text-white font-medium">
-                              {order.shippingAddress?.fullName ||
-                                (order.customer ? `${order.customer.firstName} ${order.customer.lastName}` : "Customer")}
-                            </p>
-                            {order.customer?.email && (
-                              <p className="text-[#C5C6C7] text-xs">{order.customer.email}</p>
-                            )}
-                            {order.shippingAddress && (
-                              <p className="text-[#C5C6C7] text-xs mt-1">
-                                {order.shippingAddress.line1}, {order.shippingAddress.city} {order.shippingAddress.postalCode},{" "}
-                                {order.shippingAddress.country} • {order.shippingAddress.phone}
+                      {filteredOrders.map((order) => {
+                        const changeInfo = pendingNotify[order.id];
+                        const hasPendingChange = Boolean(changeInfo);
+                        const wasNotified = Boolean(notifiedOrderIds[order.id]);
+                        const isNotifying = notifyingOrderId === order.id;
+                        const isBusy = updatingOrderId === order.id || isNotifying;
+                        const customerEmail = order.customer?.email;
+                        const customerPhone = order.shippingAddress?.phone || order.customer?.phone;
+                        const canSendAutoNotify = Boolean(
+                          customerEmail || (notificationConfig?.whatsappEnabled && customerPhone)
+                        );
+                        const notifyLabel = notificationConfig?.whatsappEnabled
+                          ? "Send Update"
+                          : "Send Email";
+                        const whatsAppUrl = buildCustomerWhatsAppStatusUrl(
+                          order,
+                          changeInfo,
+                          notificationConfig
+                        );
+
+                        return (
+                          <tr key={order.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03] align-top">
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <p className="text-white font-mono text-sm">#{order.id.slice(0, 8)}</p>
+                              <p className="text-[#C5C6C7] text-xs">{new Date(order.createdAt).toLocaleDateString()}</p>
+                            </td>
+                            <td className="px-5 py-4 text-sm min-w-[200px]">
+                              <p className="text-white font-medium">
+                                {order.shippingAddress?.fullName ||
+                                  (order.customer ? `${order.customer.firstName} ${order.customer.lastName}` : "Customer")}
                               </p>
-                            )}
-                          </td>
-                          <td className="px-5 py-4 text-xs text-[#C5C6C7] min-w-[180px]">
-                            {order.items.map((item, idx) => (
-                              <div key={`${item.productId || item.name}-${idx}`}>
-                                {item.name}
-                                {item.scale ? ` (${item.scale})` : ""} × {item.quantity}
+                              {order.customer?.email && (
+                                <p className="text-[#C5C6C7] text-xs">{order.customer.email}</p>
+                              )}
+                              {order.shippingAddress && (
+                                <p className="text-[#C5C6C7] text-xs mt-1">
+                                  {order.shippingAddress.line1}, {order.shippingAddress.city} {order.shippingAddress.postalCode},{" "}
+                                  {order.shippingAddress.country} • {order.shippingAddress.phone}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-5 py-4 text-xs text-[#C5C6C7] min-w-[180px]">
+                              {order.items.map((item, idx) => (
+                                <div key={`${item.productId || item.name}-${idx}`}>
+                                  {item.name}
+                                  {item.scale ? ` (${item.scale})` : ""} × {item.quantity}
+                                </div>
+                              ))}
+                            </td>
+                            <td className="px-5 py-4 text-white font-semibold whitespace-nowrap">
+                              ${order.total.toFixed(2)}
+                            </td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <span className="text-xs font-semibold uppercase px-2.5 py-1 rounded-full bg-white/10 text-white">
+                                {order.paymentMethod}
+                              </span>
+                            </td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <select
+                                aria-label={`Payment status for order #${order.id.slice(0, 8)}`}
+                                value={order.paymentStatus}
+                                disabled={isBusy}
+                                onChange={(e) =>
+                                  handleUpdateOrder(order.id, {
+                                    paymentStatus: e.target.value as Order["paymentStatus"],
+                                  })
+                                }
+                                className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
+                              >
+                                {PAYMENT_STATUSES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <select
+                                aria-label={`Fulfillment status for order #${order.id.slice(0, 8)}`}
+                                value={order.orderStatus}
+                                disabled={isBusy}
+                                onChange={(e) =>
+                                  handleUpdateOrder(order.id, {
+                                    orderStatus: e.target.value as Order["orderStatus"],
+                                  })
+                                }
+                                className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
+                              >
+                                {ORDER_STATUSES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleNotifyCustomer(order)}
+                                  disabled={isBusy || !canSendAutoNotify}
+                                  title={
+                                    !canSendAutoNotify
+                                      ? "Customer email is not available"
+                                      : notificationConfig?.whatsappEnabled
+                                      ? "Send status update via Email & WhatsApp API"
+                                      : "Send status update email to customer"
+                                  }
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                                    hasPendingChange
+                                      ? "bg-[#FF6B35] hover:bg-[#e85a28] text-white shadow-sm shadow-[#FF6B35]/30"
+                                      : wasNotified
+                                      ? "bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300"
+                                      : "bg-white/5 hover:bg-white/10 border border-white/15 text-[#C5C6C7] hover:text-white"
+                                  }`}
+                                >
+                                  {isNotifying ? (
+                                    <>
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      Sending...
+                                    </>
+                                  ) : hasPendingChange ? (
+                                    <>
+                                      <Mail className="w-3.5 h-3.5" />
+                                      {notifyLabel}
+                                    </>
+                                  ) : wasNotified ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      Sent
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Mail className="w-3.5 h-3.5" />
+                                      {notifyLabel}
+                                    </>
+                                  )}
+                                </button>
+
+                                {whatsAppUrl ? (
+                                  <a
+                                    href={whatsAppUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Open WhatsApp with a pre-filled status update for this customer"
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                                      hasPendingChange
+                                        ? "bg-[#25D366] hover:bg-[#1EBE5D] text-[#0B0C10]"
+                                        : "bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/35 text-[#25D366]"
+                                    }`}
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    WhatsApp
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    title="Customer phone number is not available"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-white/5 border border-white/10 text-[#C5C6C7]/50 cursor-not-allowed"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    WhatsApp
+                                  </button>
+                                )}
                               </div>
-                            ))}
-                          </td>
-                          <td className="px-5 py-4 text-white font-semibold whitespace-nowrap">
-                            ${order.total.toFixed(2)}
-                          </td>
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            <span className="text-xs font-semibold uppercase px-2.5 py-1 rounded-full bg-white/10 text-white">
-                              {order.paymentMethod}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            <select
-                              value={order.paymentStatus}
-                              disabled={updatingOrderId === order.id}
-                              onChange={(e) =>
-                                handleUpdateOrder(order.id, {
-                                  paymentStatus: e.target.value as Order["paymentStatus"],
-                                })
-                              }
-                              className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
-                            >
-                              {PAYMENT_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            <select
-                              value={order.orderStatus}
-                              disabled={updatingOrderId === order.id}
-                              onChange={(e) =>
-                                handleUpdateOrder(order.id, {
-                                  orderStatus: e.target.value as Order["orderStatus"],
-                                })
-                              }
-                              className="bg-[#0B0C10] border border-white/15 rounded-md px-2.5 py-1.5 text-xs text-white capitalize focus:outline-none focus:border-[#FF6B35]"
-                            >
-                              {ORDER_STATUSES.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
-                      ))}
+                              {hasPendingChange && (
+                                <p className="text-[11px] text-[#FF6B35] mt-1">
+                                  Status updated — notify customer
+                                </p>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

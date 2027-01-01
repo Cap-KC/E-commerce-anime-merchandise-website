@@ -2,12 +2,12 @@
 // src/app/pages/OrderConfirmationPage.tsx
 // ============================================================================
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Banknote, CheckCircle, Clock } from "lucide-react";
+import { Banknote, CheckCircle, Clock, MessageCircle } from "lucide-react";
 import { api } from "../../lib/api";
 import { useCart } from "../../context/CartContext";
-import type { Order } from "../../lib/types";
+import type { Order, PaymentConfig } from "../../lib/types";
 
 const PAYMENT_METHOD_LABEL: Record<Order["paymentMethod"], string> = {
   stripe: "Card / Express (Stripe)",
@@ -15,14 +15,59 @@ const PAYMENT_METHOD_LABEL: Record<Order["paymentMethod"], string> = {
   cod: "Cash on Delivery",
 };
 
+function buildWhatsAppOrderUrl(phoneDigits: string, order: Order): string {
+  const shortId = order.id.slice(0, 8).toUpperCase();
+  const itemsText = order.items
+    .map(
+      (item) =>
+        `• ${item.name}${item.scale ? ` (${item.scale})` : ""} × ${item.quantity} — $${item.lineTotal.toFixed(2)}`
+    )
+    .join("\n");
+
+  const addr = order.shippingAddress;
+  const addressLine = [addr?.fullName, addr?.line1, addr?.line2, addr?.city, addr?.postalCode, addr?.country]
+    .filter(Boolean)
+    .join(", ");
+
+  const lines = [
+    `Hi True Warrior Merch! I just placed an order (#${shortId}):`,
+    "",
+    "*Items:*",
+    itemsText,
+    "",
+    `*Subtotal:* $${order.subtotal.toFixed(2)}`,
+    `*Shipping:* ${order.shipping === 0 ? "FREE" : `$${order.shipping.toFixed(2)}`}`,
+    ...(order.tax > 0 ? [`*Tax:* $${order.tax.toFixed(2)}`] : []),
+    `*Total (${PAYMENT_METHOD_LABEL[order.paymentMethod]}):* $${order.total.toFixed(2)}`,
+    "",
+    `*Delivery Address:* ${addressLine}`,
+    ...(addr?.phone ? [`*Phone:* ${addr.phone}`] : []),
+  ];
+
+  return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(lines.join("\n"))}`;
+}
+
 export function OrderConfirmationPage() {
   const [searchParams] = useSearchParams();
   const orderId = searchParams.get("orderId");
   const { refreshCart } = useCart();
   const [order, setOrder] = useState<Order | null>(null);
+  const [storeWhatsAppNumber, setStoreWhatsAppNumber] = useState<string>(
+    () => String(import.meta.env.VITE_WHATSAPP_NUMBER || "").replace(/\D/g, "")
+  );
 
   useEffect(() => {
     refreshCart();
+    api
+      .get<PaymentConfig>("/payments/config")
+      .then((cfg) => {
+        if (cfg.storeWhatsAppNumber) {
+          setStoreWhatsAppNumber(cfg.storeWhatsAppNumber.replace(/\D/g, ""));
+        }
+      })
+      .catch(() => {
+        // Keep env fallback if config request fails
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -60,6 +105,11 @@ export function OrderConfirmationPage() {
   const isCod = order?.paymentMethod === "cod";
   const isWaitingWebhook = order?.paymentMethod === "stripe" && order?.paymentStatus === "pending";
 
+  const whatsAppUrl = useMemo(() => {
+    if (!order || !storeWhatsAppNumber) return null;
+    return buildWhatsAppOrderUrl(storeWhatsAppNumber, order);
+  }, [order, storeWhatsAppNumber]);
+
   return (
     <div className="bg-[#0B0C10] min-h-[70vh] flex flex-col items-center justify-center px-6 text-center py-16">
       {isWaitingWebhook ? (
@@ -80,7 +130,7 @@ export function OrderConfirmationPage() {
       </p>
 
       {order && (
-        <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6 max-w-md w-full text-left mb-8 space-y-2.5">
+        <div className="bg-[#1F2833] border border-white/10 rounded-xl p-6 max-w-md w-full text-left mb-6 space-y-2.5">
           <div className="flex justify-between text-sm">
             <span className="text-[#C5C6C7]">Order ID</span>
             <span className="text-white font-mono">#{order.id.slice(0, 8).toUpperCase()}</span>
@@ -142,6 +192,23 @@ export function OrderConfirmationPage() {
               <span>Amount due on delivery: ${order.total.toFixed(2)}</span>
             </div>
           )}
+        </div>
+      )}
+
+      {whatsAppUrl && (
+        <div className="max-w-md w-full mb-8">
+          <a
+            href={whatsAppUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full inline-flex items-center justify-center gap-2.5 bg-[#25D366] hover:bg-[#1EBE5D] text-[#0B0C10] font-bold py-3.5 px-6 rounded-lg transition-all shadow-lg"
+          >
+            <MessageCircle className="w-5 h-5" />
+            Send Order Details on WhatsApp
+          </a>
+          <p className="text-xs text-[#C5C6C7] mt-2">
+            Opens WhatsApp with your order summary pre-filled so you can chat directly with our team.
+          </p>
         </div>
       )}
 

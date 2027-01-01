@@ -24,6 +24,7 @@ const {
   FREE_SHIPPING_THRESHOLD,
   FLAT_SHIPPING_RATE,
   TAX_RATE,
+  STORE_WHATSAPP_NUMBER,
 } = require('../config/env');
 
 /** Re-verifies stock before initiating or capturing an online payment. */
@@ -61,6 +62,7 @@ const getPaymentConfig = asyncHandler(async (req, res) => {
       freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
       flatShippingRate: FLAT_SHIPPING_RATE,
       taxRate: TAX_RATE,
+      storeWhatsAppNumber: STORE_WHATSAPP_NUMBER,
     },
   });
 });
